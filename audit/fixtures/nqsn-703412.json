@@ -1,0 +1,63 @@
+{
+  "kind": "retrospective engineering test",
+  "pulse": {
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/703412",
+    "version": "2.0",
+    "cipherSuite": 0,
+    "period": 60000,
+    "chainIndex": 1,
+    "pulseIndex": 703412,
+    "timeStamp": "2026-12-02T15:59:00.000Z",
+    "statusCode": 0,
+    "localRandomValue": "a6ea4f360bc56bd71b17daa95bf0e6baba47c12dd4cc17d3e71ace8e65d986eb804984b20cac0dac1c67ffd01e50320b7fd8d3d6f24950674ec0d11e0d2270b6",
+    "certificateId": "a0b3337b34f96a658652076335146d7f265c88d71415898b4f268fdd7fabd6768a270b35f910a75ccbd562040b2c0cd773e6893eca3ea93e604de6d3fd161a1e",
+    "external": {
+      "sourceId": "5b0c5796a905dfba92df9f8da017fdf505c675dee151ce8cb6357f4083eece2ab908322747cbfbfe7123014569a4124a89656fde15fa0f661c58f8bcebc9c2ec",
+      "statusCode": 3,
+      "value": "062c96684845f9d760e12413f630943b284402923f039a68c1f6e850d5d2befe524e28e6237fa54792a8034432cede702826164399843e74e16f12911a11f944"
+    },
+    "listValues": [
+      {
+        "type": "previous",
+        "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/703411",
+        "value": "10a3e14cdb7245fc656d3da823efb7544598e344a12d6e2a3757be97b62d3dd0d14222278946d613ff2130bcb4581eb90102230db2f0481697378d9866301874"
+      },
+      {
+        "type": "hour",
+        "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/703353",
+        "value": "bda16a1b10347c9527af3f841796ee649af966ab44abda17e6faaee43928baf5f07df726b0624c751e0283ca0f5f35fd2582e8b2f10989bd0943e1a2e8dcef49"
+      },
+      {
+        "type": "day",
+        "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/701973",
+        "value": "ef4d44ae199222f22859d3f3f9e4f33fa089ff0560693719ce8c726386be9f4df9edff74aa834a6b3493cb283c9285e0aff5a90925d491471d2cc31770fec4be"
+      },
+      {
+        "type": "month",
+        "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/700533",
+        "value": "b6bb885eefd03ea040398bdf0b40a456bfbb0cb08468a0d1e4c330d5fcd5689e33c35a59dcd692bf0856e6d6063fef2fb53388c976c09c6032a8e7b5455f041d"
+      },
+      {
+        "type": "year",
+        "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/219601",
+        "value": "7e091d9efd5fe0c75b3366de841d012fb228d453f1d17ba96ed3c102926a13ab31d0a6cc0a3914d3ea398c0b308752200424f3311ef0d90c5beda7024997ec08"
+      }
+    ],
+    "precommitmentValue": "db553b226c6fce0953372503079eb3d8d3003daa8d6d7f408cdd6a3adeccac83e86735682a91d85a55b625ac01749e336caeb8e541c99adeb22a4a2cb8d73fd9",
+    "signatureValue": "36286aa9d59d4657f6cc8690c966881bad8b43e3bd6ba5f2ed9e4f13273757b386bc70ef32f9d973bc9053b1055768ae9dc75db41f9f6a5da943d14c6556cee58e09d8a1a096b5003d89b1b2f1e14f21007a560104521bbb97c4a2b9ca0372c851aec48b77de055e1f888cfe8f02d3670f4bd18246d923c78967df3c647c3276ff02db9ce1c4c44423646b8655ca5d8f382db3c1513216151d4587789552809579b98c89994d5d6204fdb2ca80d4ea23deca2ac1dc549d0db0dacf859d86e038175e8198290d1fca06e4ca3fb1dc6a365cd65cd9e15c4f87a5fae2d3c791c4d72775327b518d68d901fd932dd34840da7518d6c1acd787fb44a8e7fa1de8e6d89ee7cf0a88e55935e0e7d2f4f19327f49d7613527b82c231b68956b585ddb1fbc8674c97875d0f088e0beb8fd6208c87fd5ab628999760c93f9a4a2dbc507214520d5453453478f8998c017509823e6fd39a85a31c13132c8c90b4a533674bf6af6eb9ba5ad39785d309ad9d312bfdde6d318b93ec588a7fa60347a8e9e302e37a8cd5da7d7521e309a32c61cbed1b26a1e14345d4f2ef9592affac7421a8c00338fc94497a20a1989f91fb04cc27f9bf42f9bfbb70cd504d726bd1e5091e5f6832f73f8899956e6054b1e1b14f744c094f9b6221123d1b0ef2f8ca3833a48487aae6890df1c28a2fa6d1625500f8e4f1a0c0246559f41e706f69dd114705d87",
+    "outputValue": "aed26e4edd53ce4414f2e0d069679192597d588690f0c27e3f34320a4066eb12667ba893ca0020c64efe41f470aa981a17957476d688987aad6430beb014b0f4"
+  },
+  "certificate_fixture": "nqsn-703413.json",
+  "result": {
+    "signature_math_valid": true,
+    "output_hash_valid": true,
+    "certificate_pem_hash_valid": true,
+    "certificate_time_valid": true,
+    "certificate_explicitly_trusted": false,
+    "pair_adjacent": true,
+    "pair_previous_link_valid": true,
+    "pair_precommitment_valid": true
+  },
+  "runtime": "Python cryptography 46.0.4",
+  "supersedes": "Partial predecessor signature status in earlier fixture for this test only; original preserved."
+}
