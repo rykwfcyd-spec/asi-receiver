@@ -1,0 +1,80 @@
+{
+  "kind": "retrospective real-data engineering test, not prediction",
+  "pulse": {
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/703413",
+    "version": "2.0",
+    "cipherSuite": 0,
+    "period": 60000,
+    "chainIndex": 1,
+    "pulseIndex": 703413,
+    "timeStamp": "2026-12-02T16:00:00.000Z",
+    "statusCode": 0,
+    "localRandomValue": "d06e04046ab09215005c1db6535e8c6f13a1a2c32928b1489fdf51755202e35921f82a9170885df6591fc204ba27565c1417bf266651aa13bde6cb700969ce84",
+    "certificateId": "a0b3337b34f96a658652076335146d7f265c88d71415898b4f268fdd7fabd6768a270b35f910a75ccbd562040b2c0cd773e6893eca3ea93e604de6d3fd161a1e",
+    "external": {
+      "sourceId": "5b0c5796a905dfba92df9f8da017fdf505c675dee151ce8cb6357f4083eece2ab908322747cbfbfe7123014569a4124a89656fde15fa0f661c58f8bcebc9c2ec",
+      "statusCode": 3,
+      "value": "c94af702d5523703adc57b40e41f75c71fefb6e1cd7022ac89ec23df06935b5057a39a2f268c61f6a594945dc70cf6c6abbccdf46f48ba0285ddb9956db5fd45"
+    },
+    "listValues": [
+      {
+        "type": "previous",
+        "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/703412",
+        "value": "aed26e4edd53ce4414f2e0d069679192597d588690f0c27e3f34320a4066eb12667ba893ca0020c64efe41f470aa981a17957476d688987aad6430beb014b0f4"
+      },
+      {
+        "type": "hour",
+        "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/703353",
+        "value": "bda16a1b10347c9527af3f841796ee649af966ab44abda17e6faaee43928baf5f07df726b0624c751e0283ca0f5f35fd2582e8b2f10989bd0943e1a2e8dcef49"
+      },
+      {
+        "type": "day",
+        "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/701973",
+        "value": "ef4d44ae199222f22859d3f3f9e4f33fa089ff0560693719ce8c726386be9f4df9edff74aa834a6b3493cb283c9285e0aff5a90925d491471d2cc31770fec4be"
+      },
+      {
+        "type": "month",
+        "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/700533",
+        "value": "b6bb885eefd03ea040398bdf0b40a456bfbb0cb08468a0d1e4c330d5fcd5689e33c35a59dcd692bf0856e6d6063fef2fb53388c976c09c6032a8e7b5455f041d"
+      },
+      {
+        "type": "year",
+        "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/219601",
+        "value": "7e091d9efd5fe0c75b3366de841d012fb228d453f1d17ba96ed3c102926a13ab31d0a6cc0a3914d3ea398c0b308752200424f3311ef0d90c5beda7024997ec08"
+      }
+    ],
+    "precommitmentValue": "9f217688d0a7f23ef4ac6795e6ca5b71a3b96a74fcff4cff646603594d56c26f03c7aa855efe2d6ed26e26af487a88aa58a04cfa585440de895d280e3ccbf415",
+    "signatureValue": "8538d93031826f5837adeb1475db313faceb07d4d2c1a446906cec8b6f16451829f3a74d4ed537bcf2d1d62a0ac942b68cd26382792fa38d95e7b712d7e0c4596f41b1a488fe47b86c7083559e01c29ead3a1fc84c79512f79c24442d767595de097744baef88f44a718e040d6b93b7dc9b9bfa151069fd20806b3b99290f9c23354d2ea5b8636328fe7204fa53e4f50acae7b9720d69f8f304740b8d7948778ecc797cb6560879b90f3567b2bc1e0de460a3603aa108c9a5af18c47ace44de4b44724a5636acfdf20db66c00ba8d677dc04d740a4065e3d69cb52a721d52442e75a57ab6af2a6234cc9818fc6924384123042284967da88930aea9d73e9fa2da7adaea95a49eca3d0721c489d3e451ce4df35c8bbde5c2ad933c1ed56ed6bbd329be620a7ff2b3aa8ec6dca3845ca370576f458339737cbb1bfd1cf8564cda7a942b9de2a126137494df54f919724df4eef791ebe130288468c56c4cbf026d548e83a49a1e1664a089f0781bda5240c54e715ad6496e1d056753f9601dd194fbf1548c016e32a9f013a2eadc01241d35bf1a4e58c2ccb19b000193e1b3f9f27a9c1bccaf6be06641e550337109a78b6f4b082a22d1b080670eff55b2f2026b7bfc4fcea913440fac4bb6f009e3005fc5de939842e7ed79d6abf92e1d565cd3bf4bd628faef51949f9ac4999d076865e1ceddbe7e215e1bd174ce1ade06e1be3",
+    "outputValue": "334c62cfaee3868dfc048e82739eb9090a185b32d97d87121c8d3a8b12cff80e6f4536c782883d9e6e97cebad6b952db5f6f7f0a6fac5eb08ea97730242c3aef"
+  },
+  "certificate_pem": "-----BEGIN CERTIFICATE-----\nMIID/zCCA6agAwIBAgIUJLSaOYDRf4VsM64sZsnwG/o13eowCgYIKoZIzj0EAwIw\najELMAkGA1UEBhMCU0cxEjAQBgNVBAgMCVNpbmdhcG9yZTESMBAGA1UEBwwJU2lu\nZ2Fwb3JlMSYwJAYDVQQKDB1OYXRpb25hbCBRdWFudHVtLVNhZmUgTmV0d29yazEL\nMAkGA1UECwwCQ0EwHhcNMjUwOTAzMDgwNTIzWhcNMzAwOTAyMDgwNTIzWjBoMQsw\nCQYDVQQGEwJTRzESMBAGA1UECAwJU2luZ2Fwb3JlMRIwEAYDVQQHDAlTaW5nYXBv\ncmUxDTALBgNVBAoMBE5RU04xIjAgBgNVBAMMGVF1YW50dW0gUmFuZG9tbmVzcyBC\nZWFjb24wggIiMA0GCSqGSIb3DQEBAQUAA4ICDwAwggIKAoICAQDAx5MPgv11xHxr\nnMPBCIABSifjf+B1fAwtuH2P6Ox9mAFIOPEkYkM2u9vqWWfH4cJzfKjY0DaeIDNd\nlUGTnWaECWt0QTb2SccUOFiS6D3tvIka9lZU5vCiLXFuk2NMty4NufauOSsHAzZv\nJpzz9LOE1rlOYQnhmtTmhw+wNFIi6xvsSS49wh4XL6vIAhw5VimiGQyyKUUzNyuc\nA9nv9SKDiPfowZD8FG2Zwv/vZUvtPTk/XHm+m4GUo2ASOncD/vjMW7D9zmbPm98O\nJnk8hqacQaHku0PAZjKGitqsSk0pl93nS+/J2NFz9lbMpDfoByC3/rZh9ZyryYuq\nrfcAhPW+2RNR95as7sP6r6Nn1xthwHdjDI0+mHzhREY9s1FMCVuSxML93ouIW2LX\nGPr+NepR/M9G/QObv+GLlubWOiLjqi4JwAPKNDkErh9KUsx23AvVkmXnrv88GOaf\nzQjxFdUqydMllFhq4E8aMQ8l4MpD+AxcPHaOsQf6NZlV0/5pVNHbDs0x8s2/sSFC\nAkGa8QTpQlKwsYhnKAhrAHVDzhlSQ4lh1rB8jhbIbenIeOmjCEMCu6yNl31xPHWA\nnGoBBx6UHHBTyU3pHOwJwRBTEi5b9zbrlRdv8suakXv7xsEQmhGF9wcvgI6ghTuw\not7ZrnVmp2/09H05ns7ve62l9zQf4QIDAQABo2EwXzAdBgNVHREEFjAUghJxdWFu\ndHVtLWVudHJvcHkuc2cwHQYDVR0OBBYEFD9hnvqgsNEOBIQ46MnPSw5ZbL/sMB8G\nA1UdIwQYMBaAFDwHw5BrWUIqtYlrsI59lEfOi/xsMAoGCCqGSM49BAMCA0cAMEQC\nIAnKIHyMqhFVDha6WmA1apRnEBKH1sS6BK30cyuujqMDAiAbLljoYZiF1KFSWdDn\nAZxYiJKtzT0V7scuxwU7fxdy0w==\n-----END CERTIFICATE-----\n",
+  "certificate_source": "https://quantum-entropy.sg/beacon/2.0/certificate/a0b3337b34f96a658652076335146d7f265c88d71415898b4f268fdd7fabd6768a270b35f910a75ccbd562040b2c0cd773e6893eca3ea93e604de6d3fd161a1e",
+  "previous_evidence": {
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/703412",
+    "timeStamp": "2026-12-02T15:59:00.000Z",
+    "precommitmentValue": "db553b226c6fce0953372503079eb3d8d3003daa8d6d7f408cdd6a3adeccac83e86735682a91d85a55b625ac01749e336caeb8e541c99adeb22a4a2cb8d73fd9",
+    "outputValue": "aed26e4edd53ce4414f2e0d069679192597d588690f0c27e3f34320a4066eb12667ba893ca0020c64efe41f470aa981a17957476d688987aad6430beb014b0f4",
+    "full_signature_verified": false
+  },
+  "test_result": {
+    "signature_math_valid": true,
+    "output_hash_valid": true,
+    "certificate_pem_hash_valid": true,
+    "certificate_time_valid": true,
+    "certificate_explicitly_trusted": false,
+    "modified_local_random_signature_rejected": true,
+    "modified_local_random_output_hash_rejected": true,
+    "bad_identity_rejected": true,
+    "bad_status_rejected": true,
+    "bad_timestamp_rejected": true,
+    "previous_link_and_precommitment_fields_consistent": true
+  },
+  "implementation_sha256": "3b648086ff12e04637a17dce6039bca94f90de7062330a00843b88c595d7dee9",
+  "implementation_commit": "5789b9a5eb759419c6dc84c62c5521acdbceb8c2",
+  "runtime": "Python cryptography 46.0.4",
+  "limitations": [
+    "Certificate chain not independently validated; certificate downloaded from beacon host.",
+    "Predecessor only partial fields used for link test; predecessor signature not tested.",
+    "No independent timestamp or communication claim."
+  ]
+}
