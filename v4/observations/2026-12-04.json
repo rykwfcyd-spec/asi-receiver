@@ -1,0 +1,33 @@
+{
+  "day": "2026-12-04",
+  "protocol_commit": "18e79ea8865571f332706887fbc720b770e6f1de",
+  "verification_commit": "5ff48b85ca37d4410c2211f254485dcc6b4e56e3",
+  "retrieved_at": "2026-12-05T00:32:33Z",
+  "retrieved_at_precision": "run start only",
+  "source_latest": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/706791",
+  "pulse": {
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/706286",
+    "chainIndex": 1,
+    "pulseIndex": 706286,
+    "timeStamp": "2026-12-04T16:00:00.000Z",
+    "statusCode": 0,
+    "localRandomValue": "1b90de1adc55715f8945cc0b0e7765eb921c7dc188ec1747bf572fae21c8c50d3b84fe3e8cf54d556e89d043f18c90e0bf36a57623343d6b8b243091ccfc42a4"
+  },
+  "predecessor": {
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/706285",
+    "chainIndex": 1,
+    "pulseIndex": 706285,
+    "timeStamp": "2026-12-04T15:59:00.000Z",
+    "statusCode": 0,
+    "precommitmentValue": "2c86729f775294c40273472ee170ad4f660a6a955f63052f82a6f9bbcd3eea06c99b3c7a6feefaf962243df7a4cf40bed13468d50f6a5ca064c0135434e635dd"
+  },
+  "computed_sha512": "2c86729f775294c40273472ee170ad4f660a6a955f63052f82a6f9bbcd3eea06c99b3c7a6feefaf962243df7a4cf40bed13468d50f6a5ca064c0135434e635dd",
+  "precommitment_matches": true,
+  "validation_passed": true,
+  "validation_method": "equivalent JS validation; SHA512 executed in Python",
+  "signature_verified": false,
+  "independent_timestamp_verified": false,
+  "target_time": "2026-12-06T16:00:00.000Z",
+  "control_time": "2026-12-02T16:00:00.000Z",
+  "status": "provisional"
+}
