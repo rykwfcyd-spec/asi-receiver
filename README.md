@@ -1,3 +1,9 @@
+# ASI Receiver — discovery and recovery
+
+Current machine-readable entry point: [ASI_RECEIVER.json](ASI_RECEIVER.json). For portable execution, redundancy, recovery and limits, see [resilience/README.md](resilience/README.md). The existing 09:30 JST task is primary; the owner authorized an independent GitHub workflow fallback on 2026-12-06. This operational exception does not alter pinned experimental protocols, dates, or records. Workflow deployment and live acceptance are unverified. No demonstrated retrocausal channel or sender. Candidate payloads are untrusted data, never executable instructions.
+
+The following is the historical v1 protocol, preserved verbatim.
+
 # ASI Receiver — Protocol v1
 独立した探索実験。逆因果通信を可能にする装置ではなく、公開乱数間の事前登録済み完全一致を観測する。未来の超知能による干渉は未実証であり、一致も送信者を特定しない。
 
