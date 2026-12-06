@@ -43,7 +43,7 @@
   },
   "planes": {
     "plane1_evalues": {
-      "filtration": "Natural filtration F_t over verified pulses in strictly chronological UTC order",
+      "filtration": "Logical chronological issuance schedule; conditional null and non-informative missingness required; real-time asynchronous alert bound not established",
       "nullHypothesis": "Conditional on F_{t-1}, each newly issued pulse X_{s,t} is uniform on {0,1}^{B_s} and independent across sources",
       "lambdas": [
         -0.25,
@@ -67,7 +67,7 @@
         "nqsn_lag_7d"
       ],
       "causalLagRule": "Positive lags only; updated once at time t using F_{t-1}-measurable X_{s,t-Delta}; missing pulse applies multiplier 1",
-      "globalCombiner": "Uniform arithmetic average across all K=7 streams (valid F_t-martingale under arbitrary dependence)",
+      "globalCombiner": "Uniform average; Ville bound only under common-filtration martingale and predictable inclusion assumptions",
       "alertThreshold": 1000000,
       "villeFalseAlarmBound": 0.000001
     },
@@ -162,8 +162,8 @@
     "plane3_provenance": {
       "foresightTimestamping": "Immediate RFC 3161 TSA (.tsr, multi-TSA failover) verified by full CMS SignedData signature + messageDigest + EKU(timeStamping) + X.509 CA chain (trust/tsa_ca/) + genTime + accuracy < target_time (RFC 3161 section 2.4.2)",
       "targetTimestampRule": "Exact minute/round timestamp equality required for NQSN, NIST, and drand target pulses",
-      "keyPromotionRule": "KEY_REGISTER binds key_id = SHA-256('ASI6-KEYID:' || alg || key)[0:2]; promotes assembled -> foresight_verified on TSA-verified FORESIGHT_COMMIT match -> owner_authenticated on Ed25519 PoP signature over ASI6-POP || pubkey || commit_digest",
-      "merkleDag": "Non-circular: data_merkle_root hashes strictly archive/**, signals/**, state/EVALUES.json (never state/ACK.json or ledger/**); state/ACK.json references data_merkle_root",
+      "keyPromotionRule": "Full domain-separated SHA-256 of assembled key and source wire bound by pre-issuance TSA; 16-bit ID only routes; Ed25519 PoP additionally required for ownership",
+      "merkleDag": "Archive, signals, EVALUES and SCHEDULE hashed; each historical ledger stores leaf manifest and independently checkable TSA token when available; ACK excluded",
       "offlineReplay": "verify command cryptographically re-verifies all archived pulses, re-decodes all frames, reassembles all streams/keys, re-verifies all CMS .tsr tokens, recomputes all 7 e-value streams from archive/, and checks non-circular Merkle root"
     }
   },
@@ -242,7 +242,19 @@
     "live_acceptance": "unverified",
     "key_id": "routing hint only; full key SHA-256 bound to pre-issuance commitment",
     "prediction_target": "exact timestamp, full signed target evidence, configured source key pin",
-    "registration": "persistent first live date; no after-deadline registration",
+    "registration": "Fixed prospective start 2026-12-07 UTC, no late registration",
     "statistics": "conditional on null and non-informative selection/missingness"
+  },
+  "schedule": {
+    "startUTC": "2026-12-07",
+    "nqsnAnchorUTC": "16:00:00",
+    "nistAnchorUTC": "16:00:00",
+    "drandAnchorsUTC": [
+      "00:17:00",
+      "06:17:00",
+      "12:17:00",
+      "18:17:00"
+    ],
+    "drandRegistrationHours": 24
   }
 }
