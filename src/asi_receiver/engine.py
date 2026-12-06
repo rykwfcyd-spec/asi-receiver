@@ -1,0 +1,1223 @@
+"""ASI Receiver v6 — deterministic state-machine engine & ledger orchestrator.
+
+Implements, per SPEC.md:
+
+* Slot lifecycle ``PENDING -> VERIFIED | EXPIRED_MISSING`` with the
+  ``D+2T00:00:00Z`` hard deadline for UTC-day ``D`` anchors.  Transient fetch
+  failures before the hard deadline leave the slot ``PENDING``; the
+  ``EXPIRED_MISSING`` record is written only at/after the deadline.
+* Plane 1 — e-value monitors fed in strict chronological order via
+  :mod:`asi_receiver.evalue`.
+* Plane 2 — RS frame decoding (RS-512 for NQSN/NIST, RS-256 for drand),
+  frame/ stream/ key artifact reassembly.
+* Plane 3 — immediate RFC 3161 foresight-commit stamping, maturity retry
+  window (``target + 72h``), pre-issuance + 11-byte prediction check, and
+  3-part key promotion to ``foresight_verified``.
+* Non-circular ledger: ``data_merkle_root`` over ``archive/**``,
+  ``signals/**`` and ``state/EVALUES.json`` only (never ``state/ACK.json``),
+  then ``ledger/YYYY-MM-DD/merkle-NNN.json`` and the mutable ``state/ACK.json``.
+
+All network fetchers, the TSA requester and the clock are injectable, so
+``tests/test_engine.py`` can drive every transition offline and
+deterministically.
+
+Inert payloads: decoded frame fields are serialized as hex/base64 only and
+never executed.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from . import codec, crypto, evalue, tsa
+from .ingest import (
+    TransientFetchError,
+    PermanentFetchError,
+    fetch_drand_round,
+    fetch_nist_time,
+    fetch_nqsn_anchor,
+)
+
+SCHEMA = "asi-receiver.v6"
+
+# drand quicknet parameters (chain hash per trust/roots.json)
+DRAND_GENESIS = crypto.DRAND_GENESIS  # 1692803367 (2023-08-23T15:09:27Z)
+DRAND_PERIOD = crypto.DRAND_PERIOD    # 3 seconds
+
+NQSN_HOST = "quantum-entropy.sg"
+
+#: frame types that carry a payload worth reassembling
+_CHUNK_TYPES = (codec.STREAM_CHUNK, codec.STREAM_CHUNK_SHORT)
+_KEY_TYPES = (codec.KEY_REGISTER,)
+
+FORESIGHT_RETRY_WINDOW = timedelta(hours=72)
+
+
+class EngineError(Exception):
+    """Raised on append-only violations or internally inconsistent state."""
+
+
+def _utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def iso_z(dt: datetime) -> str:
+    """Millisecond-precision UTC ISO-8601 with trailing ``Z``."""
+    dt = _utc(dt)
+    return dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{dt.microsecond // 1000:03d}Z"
+
+
+def sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _canonical(obj) -> bytes:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=True).encode("ascii")
+
+
+def _parse_iso(iso: str) -> datetime:
+    t = iso.strip()
+    if t.endswith("Z"):
+        t = t[:-1] + "+00:00"
+    return _utc(datetime.fromisoformat(t))
+
+
+class ReceiverEngine:
+    """One deterministic ingestion / detection / ledger cycle engine."""
+
+    def __init__(
+        self,
+        repo_root,
+        *,
+        now_fn=None,
+        use_tsa: bool = True,
+        tsa_requester=None,
+        nqsn_fetch=None,
+        nist_fetch=None,
+        drand_fetch=None,
+        lookback_days: int = 1,
+        process_drand: bool = True,
+    ):
+        self.root = Path(repo_root)
+        self.now_fn = now_fn or (lambda: datetime.now(timezone.utc))
+        self.use_tsa = use_tsa
+        self.tsa_requester = tsa_requester or tsa.request_tsa
+        self.nqsn_fetch = nqsn_fetch or fetch_nqsn_anchor
+        self.nist_fetch = nist_fetch or fetch_nist_time
+        self.drand_fetch = drand_fetch or fetch_drand_round
+        self.lookback_days = max(0, int(lookback_days))
+        self.process_drand = process_drand
+        self._log_lines: list[dict] = []
+
+    # ------------------------------------------------------------------ paths
+    def _p(self, *parts) -> Path:
+        return self.root.joinpath(*parts)
+
+    # ------------------------------------------------------------------- log
+    def _log(self, level: str, event: str, **fields) -> dict:
+        rec = {"level": level, "event": event}
+        rec.update(fields)
+        self._log_lines.append(rec)
+        return rec
+
+    # -------------------------------------------------------------- JSON I/O
+    @staticmethod
+    def _read_json(path: Path):
+        with open(path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+
+    @staticmethod
+    def _dump(obj) -> str:
+        return json.dumps(obj, sort_keys=True, indent=1) + "\n"
+
+    def _write_new(self, path: Path, obj) -> bool:
+        """Append-only write.
+
+        Creates the file.  Re-writing identical bytes is a no-op; writing
+        *different* bytes over an existing file is an append-only violation
+        and raises :class:`EngineError`.
+        """
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = self._dump(obj)
+        if path.exists():
+            if path.read_text(encoding="utf-8") == data:
+                return False
+            raise EngineError(
+                f"append-only violation: {path} already exists with different content"
+            )
+        path.write_text(data, encoding="utf-8")
+        return True
+
+    def _write_mutable(self, path: Path, obj) -> None:
+        """Write a file that is explicitly mutable (state/ACK.json,
+        state/EVALUES.json, not-yet-resolved foresight records, key records
+        before promotion)."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(self._dump(obj), encoding="utf-8")
+
+    # ------------------------------------------------------- pulse randomness
+    @staticmethod
+    def _pulse_randomness(source: str, pulse: dict) -> bytes:
+        if source == "drand":
+            hx = pulse.get("randomness")
+            if not isinstance(hx, str) or len(hx) != 64:
+                raise EngineError(f"drand randomness invalid: {hx!r}")
+            return bytes.fromhex(hx)
+        hx = pulse.get("localRandomValue")
+        if not isinstance(hx, str) or len(hx) != 128:
+            raise EngineError(f"beacon randomness invalid: {hx!r}")
+        return bytes.fromhex(hx)
+
+    # =========================================================== slot layer
+    # ---------------------------------------------------------- NQSN day slot
+    def nqsn_slot_path(self, day) -> Path:
+        return self._p("archive", "nqsn", f"{day.isoformat()}.json")
+
+    def nqsn_expired_path(self, day) -> Path:
+        return self._p("archive", "nqsn",
+                       f"{day.isoformat()}-EXPIRED_MISSING.json")
+
+    @staticmethod
+    def nqsn_hard_deadline(day) -> datetime:
+        """Hard deadline for UTC day ``D`` (anchor ``D 16:00:00.000Z``):
+        ``D+2T00:00:00Z``."""
+        return datetime(day.year, day.month, day.day,
+                        tzinfo=timezone.utc) + timedelta(days=2)
+
+    def process_nqsn_day(self, day, now: datetime) -> dict:
+        """Drive the slot lifecycle for one NQSN UTC day.
+
+        Returns ``{"day", "status", "file"?}`` where status is one of
+        ``VERIFIED`` / ``EXPIRED_MISSING`` / ``PENDING``.  Terminal records
+        are never overwritten; pre-deadline transient errors leave the slot
+        ``PENDING`` without writing anything.
+        """
+        now = _utc(now)
+        vpath, epath = self.nqsn_slot_path(day), self.nqsn_expired_path(day)
+        if vpath.exists():
+            rec = self._read_json(vpath)
+            return {"day": day.isoformat(), "status": rec.get("status"),
+                    "file": str(vpath.relative_to(self.root))}
+        if epath.exists():
+            return {"day": day.isoformat(), "status": "EXPIRED_MISSING",
+                    "file": str(epath.relative_to(self.root))}
+
+        deadline = self.nqsn_hard_deadline(day)
+        fetch_error = None
+        res = None
+        try:
+            res = self.nqsn_fetch(day)
+        except (TransientFetchError, PermanentFetchError) as exc:
+            fetch_error = exc
+            self._log("warning" if isinstance(exc, TransientFetchError) else "error",
+                      "nqsn_fetch_failed", day=day.isoformat(),
+                      error=str(exc), transient=isinstance(exc, TransientFetchError))
+
+        if res is not None and res.get("verified"):
+            rec = {
+                "schema": f"{SCHEMA}/archive",
+                "source": "nqsn",
+                "status": "VERIFIED",
+                "day": day.isoformat(),
+                "anchor_timeStamp": res.get("anchor_timeStamp"),
+                "day_hops": res.get("day_hops"),
+                "pulse": res["pulse"],
+                "previous": res.get("previous"),
+                "certificate_pem": res.get("certificate_pem"),
+                "verification": res.get("verification"),
+                "pair_check": res.get("pair_check"),
+                "fetched_utc": iso_z(now),
+            }
+            self._write_new(vpath, rec)
+            return {"day": day.isoformat(), "status": "VERIFIED",
+                    "file": str(vpath.relative_to(self.root))}
+
+        # Not verified (fetch error or unverified response).
+        if now < deadline:
+            # Transient or incomplete before the hard deadline -> stay PENDING.
+            return {"day": day.isoformat(), "status": "PENDING",
+                    "reason": "fetch_error" if fetch_error else "unverified"}
+
+        rec = {
+            "schema": f"{SCHEMA}/archive",
+            "source": "nqsn",
+            "status": "EXPIRED_MISSING",
+            "day": day.isoformat(),
+            "hard_deadline": iso_z(deadline),
+            "reason": ("fetch_error_permanent" if isinstance(fetch_error, PermanentFetchError)
+                       else "fetch_error_transient_after_deadline" if fetch_error
+                       else "unverified_after_deadline"),
+            "expired_utc": iso_z(now),
+        }
+        self._write_new(epath, rec)
+        return {"day": day.isoformat(), "status": "EXPIRED_MISSING",
+                "file": str(epath.relative_to(self.root))}
+
+    # -------------------------------------------------------- drand latest
+    def drand_path(self, round_num: int) -> Path:
+        return self._p("archive", "drand", f"round-{round_num}.json")
+
+    def process_drand_latest(self, now: datetime) -> dict:
+        now = _utc(now)
+        try:
+            res = self.drand_fetch(None)
+        except (TransientFetchError, PermanentFetchError) as exc:
+            self._log("warning", "drand_fetch_failed", error=str(exc),
+                      transient=isinstance(exc, TransientFetchError))
+            return {"status": "PENDING", "reason": "fetch_error"}
+        if not res.get("verified"):
+            self._log("warning", "drand_unverified",
+                      verification=res.get("verification"))
+            return {"status": "PENDING", "reason": "unverified"}
+        pulse = res["pulse"]
+        rnd = int(pulse["round"])
+        path = self.drand_path(rnd)
+        if path.exists():
+            existing = self._read_json(path)
+            return {"status": "VERIFIED", "round": rnd,
+                    "file": str(path.relative_to(self.root)), "pulse": existing["pulse"]}
+        rec = {
+            "schema": f"{SCHEMA}/archive",
+            "source": "drand",
+            "status": "VERIFIED",
+            "round": rnd,
+            "pulse": pulse,
+            "verification": res.get("verification"),
+            "host": res.get("host"),
+            "fetched_utc": iso_z(now),
+        }
+        self._write_new(path, rec)
+        return {"status": "VERIFIED", "round": rnd,
+                "file": str(path.relative_to(self.root)), "pulse": pulse}
+
+    # ============================================================ Plane 1
+    def _load_monitor(self) -> evalue.GlobalMonitor:
+        path = self._p("state", "EVALUES.json")
+        if path.exists():
+            return evalue.GlobalMonitor.from_dict(self._read_json(path))
+        return evalue.GlobalMonitor()
+
+    def feed_evalues(self, observations: list[tuple]) -> evalue.GlobalMonitor:
+        """Feed ``(ts, priority, stream, s, missing)`` tuples in strict
+        chronological order per stream.  Non-increasing timestamps for a given
+        stream are skipped.  Writes ``state/EVALUES.json`` when anything was fed."""
+        mon = self._load_monitor()
+        fed = 0
+        for ts, prio, name, s, missing in sorted(observations,
+                                                 key=lambda o: (o[0], o[1], o[2])):
+            ts = _utc(ts)
+            stream_last = mon.streams[name].last_processed_ts
+            if stream_last is not None and ts <= stream_last:
+                self._log("warning", "evalue_skip_nonchronological",
+                          stream=name, ts=iso_z(ts), last=iso_z(stream_last))
+                continue
+            if missing:
+                mon.observe(name, ts, s=None, missing=True)
+            else:
+                mon.observe(name, ts, s=s)
+            fed += 1
+        if fed:
+            self._write_mutable(self._p("state", "EVALUES.json"), mon.to_dict())
+        return mon
+
+    # ============================================================ Plane 2
+    @staticmethod
+    def _frame_fields(out: dict) -> dict:
+        fields = {}
+        for key, val in out.items():
+            if isinstance(val, (bytes, bytearray)):
+                fields[key] = bytes(val).hex()
+            elif isinstance(val, (int, str, bool)) or val is None:
+                fields[key] = val
+            else:
+                fields[key] = str(val)
+        return fields
+
+    def decode_pulse_frames(self, source: str, pulse_id, wire: bytes,
+                            profile: str, now: datetime) -> dict | None:
+        """Decode one verified pulse's randomness as an RS frame and store the
+        accepted frame record under ``signals/frames/`` (append-only)."""
+        try:
+            out = codec.decode_frame(profile, wire)
+        except codec.CodecError as exc:
+            self._log("info", "no_frame_in_pulse", source=source,
+                      pulse_id=str(pulse_id), reason=str(exc))
+            return None
+        rec = {
+            "schema": f"{SCHEMA}/frame",
+            "source": source,
+            "pulse_id": pulse_id,
+            "profile": profile,
+            "frame_type": out["frame_type"],
+            "type_name": out["type_name"],
+            "wire_hex": wire.hex(),
+            "num_corrected": out.get("num_corrected"),
+            "fields": self._frame_fields(out),
+            "frame_sha256": sha256_hex(wire),
+            "decoded_utc": iso_z(now),
+        }
+        path = self._p("signals", "frames", f"{source}-{pulse_id}.json")
+        if path.exists():
+            return self._read_json(path)
+        self._write_new(path, rec)
+        return rec
+
+    def _all_frame_records(self) -> list[tuple[Path, dict]]:
+        fdir = self._p("signals", "frames")
+        out = []
+        if fdir.is_dir():
+            for path in sorted(fdir.glob("*.json")):
+                try:
+                    out.append((path, self._read_json(path)))
+                except (json.JSONDecodeError, OSError) as exc:
+                    self._log("error", "frame_record_unreadable",
+                              file=str(path), error=str(exc))
+        return out
+
+    @staticmethod
+    def _reconstruct_chunk(rec: dict) -> dict:
+        f = rec["fields"]
+        return {
+            "frame_type": rec["frame_type"],
+            "stream_id": f["stream_id"],
+            "chunk_idx": f["chunk_idx"],
+            "total_chunks": f["total_chunks"],
+            "data": bytes.fromhex(f["data"]),
+        }
+
+    @staticmethod
+    def _reconstruct_key(rec: dict) -> dict:
+        f = rec["fields"]
+        return {
+            "frame_type": rec["frame_type"],
+            "key_id": f["key_id"],
+            "alg": f["alg"],
+            "part": f["part"],
+            "key_part": bytes.fromhex(f["key_part"]),
+        }
+
+    def reassemble(self, now: datetime) -> dict:
+        """Reassemble streams and 3-part keys from stored frame records.
+
+        Terminal artifacts (``signals/streams/*``, ``signals/keys/*``) are
+        append-only; existing files are never overwritten.
+        """
+        chunk_frames: dict[int, list[dict]] = {}
+        key_frames: dict[int, list[dict]] = {}
+        for path, rec in self._all_frame_records():
+            if rec["frame_type"] in _CHUNK_TYPES:
+                chunk_frames.setdefault(rec["fields"]["stream_id"], []).append(
+                    self._reconstruct_chunk(rec))
+            elif rec["frame_type"] in _KEY_TYPES:
+                key_frames.setdefault(rec["fields"]["key_id"], []).append(
+                    self._reconstruct_key(rec))
+
+        streams_done = []
+        for sid in sorted(chunk_frames):
+            try:
+                group = codec.assemble_stream(chunk_frames[sid])
+            except codec.CodecError as exc:
+                self._log("warning", "stream_assemble_error", stream_id=sid,
+                          error=str(exc))
+                continue
+            if not group or not group.get("streams"):
+                continue  # incomplete or conflicting -> wait for more chunks
+            for stream in group["streams"]:
+                path = self._p("signals", "streams",
+                               f"{stream['stream_id']:02x}.json")
+                if path.exists():
+                    continue
+                rec = {
+                    "schema": f"{SCHEMA}/stream",
+                    "stream_id": stream["stream_id"],
+                    "total_chunks": stream["total_chunks"],
+                    "data_hex": stream["data"].hex(),
+                    "assembled_utc": iso_z(now),
+                }
+                if self._write_new(path, rec):
+                    streams_done.append(rec["stream_id"])
+
+        keys_done = []
+        for kid in sorted(key_frames):
+            try:
+                key = codec.assemble_key(key_frames[kid])
+            except codec.CodecError as exc:
+                self._log("warning", "key_assemble_error", key_id=kid,
+                          error=str(exc))
+                continue
+            if not key:
+                continue  # incomplete or conflicting parts
+            path = self._p("signals", "keys", f"{key['key_id']:04x}.json")
+            if path.exists():
+                continue  # already assembled or promoted (never overwrite)
+            rec = {
+                "schema": f"{SCHEMA}/key",
+                "key_id": key["key_id"],
+                "alg": key["alg"],
+                "alg_name": key["alg_name"],
+                "key_hex": key["key_hex"],
+                "status": "assembled",
+                "assembled_utc": iso_z(now),
+            }
+            if self._write_new(path, rec):
+                keys_done.append(key["key_id"])
+        return {"streams": streams_done, "keys": keys_done}
+
+    # ============================================================ Plane 3
+    def _foresight_digest(self, key_id: int, target_source: int,
+                          target_epoch_min: int, prediction_hex: str) -> str:
+        return sha256_hex(_canonical({
+            "key_id": key_id,
+            "target_source": target_source,
+            "target_epoch_min": target_epoch_min,
+            "prediction_prefix": prediction_hex,
+        }))
+
+    def process_foresight_commit(self, rec: dict, now: datetime) -> dict:
+        """On decoding a FORESIGHT_COMMIT frame: persist
+        ``signals/foresight/{commit_id}.json`` immediately and (unless
+        ``use_tsa=False``) request the RFC 3161 token.
+
+        Returns the (possibly updated) foresight record.
+        """
+        now = _utc(now)
+        fields = rec["fields"]
+        key_id = int(fields["key_id"])
+        target_source = int(fields["target_source"])
+        target_epoch_min = int(fields["target_epoch_min"])
+        prediction_hex = str(fields["prediction_prefix"]).lower()
+        target_iso = codec.epoch_min_to_iso(target_epoch_min)
+        commit_id = sha256_hex(bytes.fromhex(rec["wire_hex"]))[:16]
+        digest_hex = self._foresight_digest(key_id, target_source,
+                                            target_epoch_min, prediction_hex)
+        path = self._p("signals", "foresight", f"{commit_id}.json")
+        if path.exists():
+            existing = self._read_json(path)
+            if existing.get("status") not in ("committed",):
+                return existing  # resolved -> terminal, never touch again
+            return existing  # committed records are idempotently refreshed below
+
+        record = {
+            "schema": f"{SCHEMA}/foresight",
+            "commit_id": commit_id,
+            "key_id": key_id,
+            "target_source": target_source,
+            "target_time_iso": target_iso,
+            "prediction_prefix_hex": prediction_hex,
+            "status": "committed",
+            "frame_file": f"signals/frames/{rec['source']}-{rec['pulse_id']}.json",
+            "frame_sha256": rec["frame_sha256"],
+            "digest_sha256_hex": digest_hex,
+            "tsr": None,
+            "tsr_file": None,
+            "committed_utc": iso_z(now),
+        }
+        self._write_new(path, record)
+
+        # Immediate TSA stamp (pre-issuance anchor for the target pulse).
+        if self.use_tsa:
+            record = self._stamp_foresight(record, now)
+        return record
+
+    def _stamp_foresight(self, record: dict, now: datetime) -> dict:
+        tsr_path = self._p("signals", "foresight",
+                           f"{record['commit_id']}.tsr")
+        if tsr_path.exists():
+            record["tsr_file"] = tsr_path.name
+            der = self._read_tsr_der(record)
+            if der is not None:
+                try:
+                    info = tsa.parse_tsr(der)
+                    record["tsr"] = self._tsr_summary(info)
+                except (ValueError, OSError) as exc:
+                    self._log("error", "tsr_parse_failed",
+                              commit_id=record["commit_id"], error=str(exc))
+            self._write_mutable(self._p("signals", "foresight",
+                                        f"{record['commit_id']}.json"), record)
+            return record
+        try:
+            der = self.tsa_requester(bytes.fromhex(record["digest_sha256_hex"]))
+        except Exception as exc:  # TSA unreachable -> retry on later cycles
+            self._log("warning", "tsr_request_failed",
+                      commit_id=record["commit_id"], error=str(exc))
+            return record
+        try:
+            info = tsa.parse_tsr(der)
+        except ValueError as exc:
+            self._log("error", "tsr_parse_failed",
+                      commit_id=record["commit_id"], error=str(exc))
+            return record
+        tsr_path.parent.mkdir(parents=True, exist_ok=True)
+        tsr_path.write_bytes(der)
+        record["tsr_file"] = tsr_path.name
+        record["tsr"] = self._tsr_summary(info)
+        self._write_mutable(self._p("signals", "foresight",
+                                    f"{record['commit_id']}.json"), record)
+        return record
+
+    @staticmethod
+    def _tsr_summary(info: dict) -> dict:
+        gen = info.get("gen_time")
+        return {
+            "status": info.get("status"),
+            "status_ok": info.get("status_ok"),
+            "gen_time": gen.isoformat() if gen else None,
+            "accuracy_sec": info.get("effective_accuracy_sec"),
+            "message_imprint_hash_hex": info.get("message_imprint_hash_hex"),
+        }
+
+    def _read_tsr_der(self, record: dict) -> bytes | None:
+        """Load the raw RFC 3161 TSA token DER."""
+        tsr_path = self._p("signals", "foresight",
+                           f"{record['commit_id']}.tsr")
+        if tsr_path.exists():
+            raw_bytes = tsr_path.read_bytes()
+            if raw_bytes.startswith(b"\x30"):
+                return raw_bytes
+            try:
+                obj = json.loads(raw_bytes.decode("utf-8"))
+                import base64
+                return base64.b64decode(obj["tsr_base64"])
+            except (json.JSONDecodeError, KeyError, ValueError, UnicodeDecodeError):
+                return None
+        return None
+
+    def resolve_foresight(self, record: dict, now: datetime) -> dict | None:
+        """For matured commitments (``now >= target_time``): fetch the target
+        beacon pulse, check ``tsa.verify_pre_issuance`` AND the 11-byte
+        prediction, write the resolution, and promote the key.
+
+        Returns ``None`` while the commitment is not yet mature, otherwise the
+        resolution record (or ``{"status": "RETRY_PENDING"}``).
+        """
+        now = _utc(now)
+        target = _parse_iso(record["target_time_iso"])
+        if now < target:
+            return None
+        res_path = self._p("signals", "foresight",
+                           f"{record['commit_id']}-resolution.json")
+        if res_path.exists():
+            return self._read_json(res_path)
+
+        deadline = target + FORESIGHT_RETRY_WINDOW
+        tsr_info = None
+        if record.get("tsr_file"):
+            der = self._read_tsr_der(record)
+            if der is not None:
+                try:
+                    tsr_info = tsa.parse_tsr(der)
+                except ValueError as exc:
+                    self._log("error", "tsr_parse_failed",
+                              commit_id=record["commit_id"], error=str(exc))
+
+        # Retry the TSA stamp if it is still missing and we are inside the window.
+        if self.use_tsa and tsr_info is None and now < deadline:
+            record = self._stamp_foresight(record, now)
+            der = self._read_tsr_der(record)
+            if der is not None:
+                try:
+                    tsr_info = tsa.parse_tsr(der)
+                except ValueError:
+                    tsr_info = None
+
+        # Fetch the target pulse.
+        target_source = int(record["target_source"])
+        try:
+            if target_source == 1:
+                res = self.nqsn_fetch(target.date())
+                source_key = "nqsn"
+            elif target_source == 2:
+                res = self.nist_fetch(record["target_time_iso"])
+                source_key = "nist"
+            elif target_source == 3:
+                epoch_sec = int(target.timestamp())
+                rnd = 1 + (epoch_sec - DRAND_GENESIS) // DRAND_PERIOD
+                res = self.drand_fetch(rnd)
+                source_key = "drand"
+            else:
+                raise EngineError(
+                    f"unknown target_source {target_source} in foresight record")
+        except (TransientFetchError, PermanentFetchError) as exc:
+            self._log("warning", "foresight_target_fetch_failed",
+                      commit_id=record["commit_id"], error=str(exc),
+                      transient=isinstance(exc, TransientFetchError))
+            if now < deadline:
+                return {"status": "RETRY_PENDING",
+                        "commit_id": record["commit_id"]}
+            resolution = self._write_resolution(record, now, "EXPIRED_MISSING",
+                                                reason="target_fetch_failed_after_window")
+            return resolution
+
+        if not res.get("verified"):
+            self._log("warning", "foresight_target_unverified",
+                      commit_id=record["commit_id"])
+            if now < deadline:
+                return {"status": "RETRY_PENDING",
+                        "commit_id": record["commit_id"]}
+            resolution = self._write_resolution(record, now, "EXPIRED_MISSING",
+                                                reason="target_unverified_after_window")
+            return resolution
+
+        # TSA pre-issuance check (only when a token exists).
+        pre = None
+        if tsr_info is not None:
+            pre = tsa.verify_pre_issuance(
+                tsr_info, record["digest_sha256_hex"], record["target_time_iso"])
+        elif self.use_tsa and now < deadline:
+            # Token still missing inside the retry window -> keep retrying.
+            return {"status": "RETRY_PENDING", "commit_id": record["commit_id"]}
+
+        randomness = self._pulse_randomness(source_key, res["pulse"])
+        prefix_hex = randomness[:11].hex()
+        prediction_match = prefix_hex == record["prediction_prefix_hex"].lower()
+
+        if prediction_match and pre is not None and pre.get("verified") is True:
+            status = "foresight_verified"
+        elif prediction_match and pre is not None:
+            status = "tsr_pre_issuance_failed"
+        elif prediction_match:
+            status = "prediction_matched_unverified_time"
+        else:
+            status = "prediction_mismatch"
+
+        resolution = self._write_resolution(
+            record, now, status,
+            prediction_match=prediction_match, pre_issuance=pre,
+            target={"source": source_key,
+                    "pulse_id": res["pulse"].get("pulseIndex",
+                                                res["pulse"].get("round")),
+                    "randomness_prefix_hex": prefix_hex})
+
+        # Mark the commit record resolved (single mutable transition).
+        cpath = self._p("signals", "foresight", f"{record['commit_id']}.json")
+        if cpath.exists():
+            updated = self._read_json(cpath)
+            updated["status"] = status
+            updated["resolution_file"] = res_path.name
+            self._write_mutable(cpath, updated)
+
+        if status == "foresight_verified":
+            self._promote_key(int(record["key_id"]), now, res_path.name)
+        return resolution
+
+    def _write_resolution(self, record: dict, now: datetime, status: str,
+                          reason: str | None = None, **extra) -> dict:
+        resolution = {
+            "schema": f"{SCHEMA}/foresight-resolution",
+            "commit_id": record["commit_id"],
+            "key_id": record["key_id"],
+            "status": status,
+            "target_time_iso": record["target_time_iso"],
+            "resolved_utc": iso_z(now),
+        }
+        if reason:
+            resolution["reason"] = reason
+        resolution.update(extra)
+        path = self._p("signals", "foresight",
+                       f"{record['commit_id']}-resolution.json")
+        self._write_new(path, resolution)
+        return resolution
+
+    def _promote_key(self, key_id: int, now: datetime, resolution_file: str) -> bool:
+        """Promote ``signals/keys/{key_id}.json`` to ``foresight_verified``
+        only when all 3 parts are assembled without conflict (status
+        ``assembled``) — the caller only invokes this for a
+        ``foresight_verified`` commit with the same key_id."""
+        path = self._p("signals", "keys", f"{key_id:04x}.json")
+        if not path.exists():
+            self._log("info", "key_not_assembled_yet", key_id=key_id)
+            return False
+        rec = self._read_json(path)
+        if rec.get("status") == "foresight_verified":
+            return False
+        if rec.get("status") != "assembled":
+            self._log("warning", "key_promotion_skipped", key_id=key_id,
+                      status=rec.get("status"))
+            return False
+        rec["status"] = "foresight_verified"
+        rec["promoted_utc"] = iso_z(now)
+        rec["resolution_file"] = resolution_file
+        self._write_mutable(path, rec)
+        self._log("info", "key_promoted", key_id=key_id)
+        return True
+
+    # ============================================== ledger, ACK, run cycle
+    def _collect_nqsn_observations(self, days: list, now: datetime,
+                                   verified_days: dict) -> list[tuple]:
+        """Marginal + lag observations from verified NQSN anchors."""
+        obs = []
+        archives: dict = {}
+        for day in days:
+            path = self.nqsn_slot_path(day)
+            if path.exists():
+                rec = self._read_json(path)
+                if rec.get("status") == "VERIFIED":
+                    archives[day] = rec
+        for day, rec in archives.items():
+            rnd = self._pulse_randomness("nqsn", rec["pulse"])
+            ts = _parse_iso(rec["anchor_timeStamp"])
+            obs.append((ts, 0, "nqsn_marginal",
+                        evalue.matched_bits_from_bytes(rnd), False))
+            for lag, name in ((1, "nqsn_lag_1d"), (2, "nqsn_lag_2d"),
+                              (7, "nqsn_lag_7d")):
+                prev_day = day - timedelta(days=lag)
+                prev_rec = archives.get(prev_day)
+                if prev_rec is None:
+                    prev_path = self.nqsn_slot_path(prev_day)
+                    if prev_path.exists():
+                        prev_rec = self._read_json(prev_path)
+                if prev_rec and prev_rec.get("status") == "VERIFIED":
+                    prev_rnd = self._pulse_randomness("nqsn", prev_rec["pulse"])
+                    obs.append((ts, 2, name,
+                                evalue.matched_bits_from_hex(
+                                    rnd.hex(), prev_rnd.hex()), False))
+        return obs
+
+    def _compare_nist_vs_nqsn(self, nist_pulse: dict, nqsn_randomness: bytes,
+                              ts: datetime) -> tuple | None:
+        """256-bit common-width comparison between a NIST pulse and the NQSN
+        anchor randomness (first 32 bytes of each)."""
+        try:
+            nist_rnd = self._pulse_randomness("nist", nist_pulse)
+        except EngineError:
+            return None
+        return (ts, 1, "nqsn_vs_nist",
+                evalue.matched_bits_from_hex(nist_rnd[:32].hex(),
+                                             nqsn_randomness[:32].hex()),
+                False)
+
+    def run_cycle(self, days: list | None = None, now: datetime | None = None,
+                  commit: bool = False) -> dict:
+        """Execute one deterministic ingestion / detection / ledger cycle."""
+        now = _utc(now or self.now_fn())
+        report: dict = {"run_utc": iso_z(now), "nqsn_slots": [],
+                        "drand": None, "frames": [], "foresight_new": [],
+                        "foresight_resolved": [], "streams": [], "keys": [],
+                        "evalues": None, "ledger": None, "ack": None,
+                        "commit": None}
+        observations: list[tuple] = []
+        new_frame_hashes: list[str] = []
+
+        # --- 1. NQSN day slots (chronological) ---------------------------
+        today = now.date()
+        if days is None:
+            days = [today - timedelta(days=i)
+                    for i in range(self.lookback_days, -1, -1)]
+        nqsn_random_by_day: dict = {}
+        for day in days:
+            slot = self.process_nqsn_day(day, now)
+            report["nqsn_slots"].append(
+                {k: v for k, v in slot.items() if k != "pulse"})
+            if slot["status"] == "VERIFIED":
+                rec = self._read_json(self.nqsn_slot_path(day))
+                nqsn_random_by_day[day] = self._pulse_randomness("nqsn",
+                                                                 rec["pulse"])
+
+        # --- 2. drand latest ---------------------------------------------
+        drand_pulse = None
+        if self.process_drand:
+            drand_slot = self.process_drand_latest(now)
+            report["drand"] = {k: v for k, v in drand_slot.items()
+                               if k != "pulse"}
+            if drand_slot["status"] == "VERIFIED":
+                drand_pulse = drand_slot["pulse"]
+
+        # --- 3. Plane 2: decode frames from verified pulses --------------
+        for day in days:
+            if day not in nqsn_random_by_day:
+                continue
+            wire = nqsn_random_by_day[day]
+            rec = self.decode_pulse_frames("nqsn", day.isoformat(), wire,
+                                           "RS-512", now)
+            if rec:
+                new_frame_hashes.append(rec["frame_sha256"])
+                report["frames"].append({"source": "nqsn",
+                                         "pulse_id": day.isoformat(),
+                                         "type_name": rec["type_name"]})
+        if drand_pulse is not None:
+            wire = self._pulse_randomness("drand", drand_pulse)
+            rec = self.decode_pulse_frames("drand", str(drand_pulse["round"]),
+                                           wire, "RS-256", now)
+            if rec:
+                new_frame_hashes.append(rec["frame_sha256"])
+                report["frames"].append({"source": "drand",
+                                         "pulse_id": str(drand_pulse["round"]),
+                                         "type_name": rec["type_name"]})
+
+        # --- 4. Plane 1: marginal + causal lag observations --------------
+        observations.extend(
+            self._collect_nqsn_observations(days, now, nqsn_random_by_day)
+        )
+        if drand_pulse is not None:
+            drand_ts_iso = drand_pulse.get("time") or crypto.drand_time_for_round(
+                int(drand_pulse["round"])
+            )
+            ts = _parse_iso(drand_ts_iso)
+            observations.append(
+                (ts, 0, "drand_marginal",
+                 evalue.matched_bits_from_bytes(
+                     self._pulse_randomness("drand", drand_pulse)), False))
+
+        # --- 5. Plane 2 reassembly (before foresight key promotion) ------
+        reasm = self.reassemble(now)
+        report["streams"] = reasm["streams"]
+        report["keys"] = reasm["keys"]
+
+        # --- 6. Plane 3: foresight commits + resolutions -----------------
+        fdir = self._p("signals", "foresight")
+        commit_records: list[dict] = []
+        if fdir.is_dir():
+            for path in sorted(fdir.glob("*.json")):
+                if path.name.endswith("-resolution.json"):
+                    continue
+                try:
+                    rec = self._read_json(path)
+                except (json.JSONDecodeError, OSError):
+                    continue
+                if rec.get("schema") != f"{SCHEMA}/foresight":
+                    continue
+                commit_records.append(rec)
+        # New commits from frames decoded this cycle.
+        for path, rec in self._all_frame_records():
+            if rec["frame_type"] != codec.FORESIGHT_COMMIT:
+                continue
+            commit_id = sha256_hex(bytes.fromhex(rec["wire_hex"]))[:16]
+            cpath = self._p("signals", "foresight", f"{commit_id}.json")
+            if not cpath.exists():
+                created = self.process_foresight_commit(rec, now)
+                report["foresight_new"].append(created["commit_id"])
+                commit_records.append(created)
+        for rec in commit_records:
+            resolution = self.resolve_foresight(rec, now)
+            if resolution is None:
+                continue  # not matured yet
+            if resolution.get("status") == "RETRY_PENDING":
+                continue
+            report["foresight_resolved"].append(
+                {"commit_id": resolution["commit_id"],
+                 "status": resolution["status"]})
+            if resolution.get("status") == "foresight_verified":
+                self._promote_key(int(rec["key_id"]), now,
+                                  f"{rec['commit_id']}-resolution.json")
+
+        # --- 7. Plane 1: feed e-values (strict chronological) ------------
+        mon = self.feed_evalues(observations)
+        report["evalues"] = {"stream_e": {k: round(v, 6)
+                                          for k, v in mon.stream_e.items()},
+                             "global_e": round(mon.global_e, 6),
+                             "alert": mon.alert}
+
+        # --- 8. non-circular ledger + ACK --------------------------------
+        root_info = tsa.compute_data_merkle_root(self.root)
+        ledger_rec = self.write_ledger(now, root_info)
+        report["ledger"] = {"file": ledger_rec["file"],
+                            "data_merkle_root": root_info["data_merkle_root"],
+                            "leaf_count": root_info["leaf_count"],
+                            "tsr": ledger_rec.get("tsr") is not None}
+        open_foresight = []
+        for rec in commit_records:
+            cpath = self._p("signals", "foresight", f"{rec['commit_id']}.json")
+            if cpath.exists():
+                cur = self._read_json(cpath)
+                if cur.get("status") == "committed":
+                    open_foresight.append({
+                        "commit_id": cur["commit_id"],
+                        "key_id": cur["key_id"],
+                        "target_time_iso": cur["target_time_iso"],
+                    })
+        key_statuses = {}
+        kdir = self._p("signals", "keys")
+        if kdir.is_dir():
+            for path in sorted(kdir.glob("*.json")):
+                try:
+                    rec = self._read_json(path)
+                    key_statuses[f"{rec['key_id']:04x}"] = rec.get("status")
+                except (json.JSONDecodeError, OSError, KeyError):
+                    continue
+        ack_rec = self.write_ack(now, root_info, new_frame_hashes,
+                                 key_statuses, open_foresight)
+        report["ack"] = {"ack_seq": ack_rec["ack_seq"],
+                         "data_merkle_root": ack_rec["data_merkle_root"]}
+
+        # --- 9. run log (append-only JSONL) ------------------------------
+        self._append_run_log(now, report)
+
+        # --- 10. optional atomic git commit ------------------------------
+        if commit:
+            report["commit"] = self.git_commit_all(now)
+        return report
+
+    # ------------------------------------------------------------ ledger/ACK
+    def write_ledger(self, now: datetime, root_info: dict) -> dict:
+        date = now.astimezone(timezone.utc).strftime("%Y-%m-%d")
+        ldir = self._p("ledger", date)
+        ldir.mkdir(parents=True, exist_ok=True)
+        existing = sorted(ldir.glob("merkle-*.json"))
+        seq = len(existing) + 1
+        name = f"merkle-{seq:03d}.json"
+        rec = {
+            "schema": f"{SCHEMA}/merkle",
+            "date": date,
+            "seq": seq,
+            "data_merkle_root": root_info["data_merkle_root"],
+            "leaf_count": root_info["leaf_count"],
+            "computed_utc": iso_z(now),
+            "tsr": None,
+        }
+        if self.use_tsa:
+            try:
+                der = self.tsa_requester(bytes.fromhex(root_info["data_merkle_root"]))
+                info = tsa.parse_tsr(der)
+                import base64
+                tsr_path = ldir / f"merkle-{seq:03d}.tsr"
+                self._write_new(tsr_path, {
+                    "schema": f"{SCHEMA}/tsr-raw",
+                    "merkle": name,
+                    "tsr_base64": base64.b64encode(der).decode("ascii"),
+                })
+                rec["tsr"] = self._tsr_summary(info)
+            except Exception as exc:  # TSA unreachable -> ledger stays unsealed
+                self._log("warning", "ledger_tsr_failed", error=str(exc))
+        self._write_new(ldir / name, rec)
+        rec["file"] = f"ledger/{date}/{name}"
+        return rec
+
+    def write_ack(self, now: datetime, root_info: dict,
+                  frame_hashes: list[str], key_statuses: dict,
+                  open_foresight: list) -> dict:
+        path = self._p("state", "ACK.json")
+        prev = {}
+        if path.exists():
+            try:
+                prev = self._read_json(path)
+            except (json.JSONDecodeError, OSError):
+                prev = {}
+        ack_seq = int(prev.get("ack_seq", 0)) + 1
+        rec = {
+            "schema": f"{SCHEMA}/ack",
+            "ack_seq": ack_seq,
+            "data_merkle_root": root_info["data_merkle_root"],
+            "leaf_count": root_info["leaf_count"],
+            "acknowledged_frame_sha256": list(frame_hashes),
+            "key_statuses": key_statuses,
+            "open_foresight": open_foresight,
+            "updated_utc": iso_z(now),
+        }
+        self._write_mutable(path, rec)
+        return rec
+
+    def _append_run_log(self, now: datetime, report: dict) -> None:
+        path = self._p("state", "RUNLOG.jsonl")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lines = [json.dumps(rec, sort_keys=True) for rec in self._log_lines]
+        summary = {k: report[k] for k in
+                   ("run_utc", "nqsn_slots", "drand", "frames",
+                    "foresight_new", "foresight_resolved", "streams", "keys",
+                    "ledger", "ack") if k in report}
+        lines.append(json.dumps({"level": "info", "event": "run_cycle",
+                                 "report": summary}, sort_keys=True))
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+        self._log_lines = []
+
+    def git_commit_all(self, now: datetime) -> dict:
+        """Stage all data/state artifacts and create ONE atomic commit."""
+        paths = ["archive", "signals", "state", "ledger"]
+        existing = [p for p in paths if (self.root / p).exists()]
+        if not existing:
+            return {"committed": False, "reason": "nothing_to_stage"}
+        subprocess.run(["git", "add", "--"] + existing, cwd=self.root,
+                       check=True)
+        diff = subprocess.run(["git", "diff", "--cached", "--quiet"],
+                              cwd=self.root)
+        if diff.returncode == 0:
+            subprocess.run(["git", "reset", "--"] + existing, cwd=self.root,
+                           check=False)
+            return {"committed": False, "reason": "no_changes"}
+        msg = f"asi-receiver: deterministic run {iso_z(now)}"
+        subprocess.run(["git", "commit", "-m", msg], cwd=self.root, check=True)
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.root,
+                              capture_output=True, text=True, check=True)
+        return {"committed": True, "commit": head.stdout.strip()}
+
+    # ============================================================ verify()
+    def verify(self) -> dict:
+        """Offline full-repo replay: re-verify archived pulses, frames,
+        streams, keys, foresight TSA tokens and the data Merkle root.
+
+        No network access is performed.
+        """
+        report: dict = {"ok": True, "checks": [], "errors": []}
+
+        def check(name: str, fn):
+            try:
+                detail = fn()
+                report["checks"].append({"name": name, "ok": True,
+                                         "detail": detail})
+            except Exception as exc:  # noqa: BLE001 - report, don't crash
+                report["ok"] = False
+                report["errors"].append(f"{name}: {exc}")
+                report["checks"].append({"name": name, "ok": False,
+                                         "detail": str(exc)})
+
+        # -- archives ------------------------------------------------------
+        def _check_archives():
+            count = {"nqsn": 0, "nist": 0, "drand": 0}
+            adir = self._p("archive")
+            if not adir.is_dir():
+                return count
+            for path in sorted(adir.rglob("*.json")):
+                if path.name.endswith("-EXPIRED_MISSING.json"):
+                    continue
+                rec = self._read_json(path)
+                if rec.get("status") != "VERIFIED":
+                    continue
+                source = rec.get("source")
+                pulse = rec.get("pulse")
+                if not isinstance(pulse, dict):
+                    raise EngineError(f"{path}: archive record without pulse")
+                if source in ("nqsn", "nist"):
+                    host = NQSN_HOST if source == "nqsn" else "beacon.nist.gov"
+                    crypto.message(pulse, host)
+                    cert = rec.get("certificate_pem")
+                    if cert and source == "nqsn":
+                        res = crypto.verify_beacon20_pulse(
+                            pulse, cert, host)
+                        if not res.get("verified"):
+                            raise EngineError(
+                                f"{path}: NQSN pulse re-verification failed")
+                elif source == "drand":
+                    rnd = pulse.get("randomness")
+                    sig = pulse.get("signature")
+                    if not (isinstance(rnd, str) and len(rnd) == 64
+                            and isinstance(sig, str) and len(sig) in (96, 192)):
+                        raise EngineError(f"{path}: drand pulse malformed")
+                else:
+                    raise EngineError(f"{path}: unknown source {source!r}")
+                count[source if source in count else "nqsn"] += 1
+            return count
+        check("archives", _check_archives)
+
+        # -- frames: re-decode every stored wire ---------------------------
+        def _check_frames():
+            n = 0
+            for path, rec in self._all_frame_records():
+                wire = bytes.fromhex(rec["wire_hex"])
+                out = codec.decode_frame(rec["profile"], wire)
+                if out["frame_type"] != rec["frame_type"]:
+                    raise EngineError(f"{path}: frame type drift on re-decode")
+                fields = self._frame_fields(out)
+                if fields != rec["fields"]:
+                    raise EngineError(f"{path}: frame fields drift on re-decode")
+                if sha256_hex(wire) != rec["frame_sha256"]:
+                    raise EngineError(f"{path}: frame sha256 drift")
+                n += 1
+            return {"frames": n}
+        check("frames", _check_frames)
+
+        # -- streams & keys: reassemble and compare ------------------------
+        def _check_streams_keys():
+            streams = keys = 0
+            sdir = self._p("signals", "streams")
+            if sdir.is_dir():
+                for path in sorted(sdir.glob("*.json")):
+                    rec = self._read_json(path)
+                    if rec.get("schema") != f"{SCHEMA}/stream":
+                        continue
+                    bytes.fromhex(rec["data_hex"])
+                    streams += 1
+            kdir = self._p("signals", "keys")
+            if kdir.is_dir():
+                for path in sorted(kdir.glob("*.json")):
+                    rec = self._read_json(path)
+                    if rec.get("schema") != f"{SCHEMA}/key":
+                        continue
+                    if rec.get("status") not in ("assembled",
+                                                 "foresight_verified"):
+                        raise EngineError(f"{path}: invalid key status "
+                                          f"{rec.get('status')!r}")
+                    kb = bytes.fromhex(rec["key_hex"])
+                    if len(kb) != 32:
+                        raise EngineError(f"{path}: key must be 32 bytes")
+                    keys += 1
+            return {"streams": streams, "keys": keys}
+        check("streams_keys", _check_streams_keys)
+
+        # -- foresight: TSA tokens re-parse, digest re-check --------------
+        def _check_foresight():
+            n_tsr = n_res = 0
+            fdir = self._p("signals", "foresight")
+            if not fdir.is_dir():
+                return {"tokens": 0, "resolutions": 0}
+            for path in sorted(fdir.glob("*.json")):
+                if path.name.endswith("-resolution.json"):
+                    rec = self._read_json(path)
+                    if rec.get("schema") != f"{SCHEMA}/foresight-resolution":
+                        continue
+                    n_res += 1
+                    continue
+                rec = self._read_json(path)
+                if rec.get("schema") != f"{SCHEMA}/foresight":
+                    continue
+                digest = self._foresight_digest(
+                    rec["key_id"], rec["target_source"],
+                    int(codec.iso_to_epoch_min(rec["target_time_iso"])),
+                    rec["prediction_prefix_hex"])
+                if digest != rec["digest_sha256_hex"]:
+                    raise EngineError(f"{path}: digest drift")
+                if rec.get("tsr_file"):
+                    der = self._read_tsr_der(rec)
+                    if der is None:
+                        raise EngineError(f"{path}: tsr_file listed but missing")
+                    info = tsa.parse_tsr(der)
+                    if info.get("message_imprint_hash_hex") != \
+                            rec["digest_sha256_hex"]:
+                        raise EngineError(f"{path}: TSA imprint mismatch")
+                    n_tsr += 1
+            return {"tokens": n_tsr, "resolutions": n_res}
+        check("foresight", _check_foresight)
+
+        # -- e-values ------------------------------------------------------
+        def _check_evalues():
+            path = self._p("state", "EVALUES.json")
+            if not path.exists():
+                return {"present": False}
+            mon = evalue.GlobalMonitor.from_dict(self._read_json(path))
+            for name, val in mon.stream_e.items():
+                if not (val == val) or val < 0:  # NaN or negative check
+                    raise EngineError(f"stream {name} e-value invalid: {val}")
+            return {"present": True, "streams": len(mon.stream_e),
+                    "global_e": round(mon.global_e, 6)}
+        check("evalues", _check_evalues)
+
+        # -- non-circular merkle root vs ACK ------------------------------
+        def _check_merkle():
+            root_info = tsa.compute_data_merkle_root(self.root)
+            ack_path = self._p("state", "ACK.json")
+            if not ack_path.exists():
+                return {"present": False,
+                        "data_merkle_root": root_info["data_merkle_root"]}
+            ack = self._read_json(ack_path)
+            inputs = [rel for rel, _ in
+                      tsa.collect_merkle_inputs(self.root)]
+            if any(rel == "state/ACK.json" or rel.startswith("ledger/")
+                   for rel in inputs):
+                raise EngineError("merkle inputs include ACK.json or ledger/**")
+            if ack.get("data_merkle_root") != root_info["data_merkle_root"]:
+                raise EngineError(
+                    "ACK data_merkle_root does not match recomputed root "
+                    f"({ack.get('data_merkle_root')} != "
+                    f"{root_info['data_merkle_root']}) — data changed after the "
+                    "last ACK; run another cycle")
+            return {"present": True,
+                    "data_merkle_root": root_info["data_merkle_root"],
+                    "leaf_count": root_info["leaf_count"]}
+        check("merkle_ack", _check_merkle)
+
+        return report

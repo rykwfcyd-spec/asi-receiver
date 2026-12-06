@@ -1,2 +1,0 @@
-beautifulsoup4==4.13.4
-cryptography==46.0.4

@@ -1,0 +1,57 @@
+{
+  "schema": "asi-receiver.trust.v6",
+  "updated_utc": "2026-12-06T00:00:00Z",
+  "sources": {
+    "nqsn": {
+      "source_id": 1,
+      "name": "NQSN Quantum Entropy Beacon 2.0",
+      "endpoint": "https://quantum-entropy.sg/beacon/2.0/pulse/last",
+      "expected_host": "quantum-entropy.sg",
+      "period_ms": 60000,
+      "output_width_bits": 512,
+      "signature_scheme": "RSASSA-PKCS1-v1_5-SHA512",
+      "certificate": {
+        "certificate_id_sha512_of_pem": "a0b3337b34f96a658652076335146d7f265c88d71415898b4f268fdd7fabd6768a270b35f910a75ccbd562040b2c0cd773e6893eca3ea93e604de6d3fd161a1e",
+        "certificate_source": "https://quantum-entropy.sg/beacon/2.0/certificate/a0b3337b34f96a658652076335146d7f265c88d71415898b4f268fdd7fabd6768a270b35f910a75ccbd562040b2c0cd773e6893eca3ea93e604de6d3fd161a1e",
+        "fixture_pem": "tests/fixtures/nqsn-703413.json#certificate_pem",
+        "explicitly_trusted": false
+      }
+    },
+    "nist": {
+      "source_id": 2,
+      "name": "NIST Beacon 2.0",
+      "endpoint": "https://beacon.nist.gov/beacon/2.0/pulse/time/{epoch_ms}",
+      "expected_host": "beacon.nist.gov",
+      "period_ms": 60000,
+      "output_width_bits": 512,
+      "signature_scheme": "RSASSA-PKCS1-v1_5-SHA512",
+      "certificate": {
+        "explicitly_trusted": false,
+        "note": "Pin the NIST beacon certificate SHA-512 on first observation; not pre-pinned in this offline build."
+      }
+    },
+    "drand-quicknet": {
+      "source_id": 3,
+      "name": "drand quicknet (BLS12-381, format-only offline validation)",
+      "endpoint": "https://api.drand.sh/52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971/public/{round|latest}",
+      "expected_host": "api.drand.sh",
+      "chainHash": "52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971",
+      "genesis": 1692803367,
+      "period": 3,
+      "output_width_bits": 256,
+      "verification": "format-only offline (round/randomness/signature shape + deterministic time); BLS signature verification requires the pinned group public key"
+    }
+  },
+  "tsa": {
+    "url": "https://freetsa.org/tsr",
+    "allowed_hosts": ["freetsa.org"],
+    "hash_algorithm_oid": "2.16.840.1.101.3.4.2.1"
+  },
+  "merkle": {
+    "leaf_prefix": "ASI6-LEAF:",
+    "node_prefix": "ASI6-NODE:",
+    "included": ["archive/**", "signals/**", "state/EVALUES.json"],
+    "excluded": ["state/ACK.json", "ledger/**"],
+    "acyclic_dag": "data -> data_merkle_root -> state/ACK.json -> ledger/YYYY-MM-DD/merkle.json -> .tsr"
+  }
+}
