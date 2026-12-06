@@ -404,6 +404,33 @@ class ReceiverEngine:
                 "file": str(path.relative_to(self.root)), "pulse": pulse}
 
     # ============================================================ Plane 1
+    def process_drand_fixed(self, rnd, slot, now):
+        missing = self._p("archive","drand",f"round-{rnd}-EXPIRED_MISSING.json")
+        deadline = slot + timedelta(days=1)
+        if now < slot:
+            return {"status":"PENDING","round":rnd}
+        if now >= deadline:
+            self._write_new(missing, {"schema":f"{SCHEMA}/archive", "source":"drand",
+                "round":rnd, "status":"EXPIRED_MISSING", "hard_deadline":iso_z(deadline),
+                "expired_utc":iso_z(now), "reason":"registration_window_closed"})
+            return {"status":"EXPIRED_MISSING","round":rnd}
+        try:
+            res = self.drand_fetch(rnd)
+            pulse = res["pulse"]
+            if not res.get("verified") or pulse["round"] != rnd or not crypto.verify_drand_pulse(pulse, expected_round=rnd).get("verified"):
+                raise ValueError("invalid fixed drand pulse")
+            now = max(now, _utc(self.now_fn())) if self._live_clock else now
+            if now >= deadline:
+                return self.process_drand_fixed(rnd,slot,now)
+        except Exception as exc:
+            self._log("warning","drand_slot_pending", round=rnd, error=str(exc))
+            return {"status":"PENDING","round":rnd}
+        path = self.drand_path(rnd)
+        self._write_new(path, {"schema":f"{SCHEMA}/archive","source":"drand",
+            "status":"VERIFIED","round":rnd,"pulse":pulse,"verification":res.get("verification"),
+            "fetched_utc":iso_z(now)})
+        return {"status":"VERIFIED","round":rnd,"pulse":pulse}
+
     def _load_monitor(self) -> evalue.GlobalMonitor:
         path = self._p("state", "EVALUES.json")
         if path.exists():
@@ -639,7 +666,7 @@ class ReceiverEngine:
         self._write_new(path, record)
 
         # Immediate TSA stamp (pre-issuance anchor for the target pulse).
-        if self.use_tsa and now < _parse_iso(target_iso):
+        if self.use_tsa and (max(now,_utc(self.now_fn())) if self._live_clock else now) < _parse_iso(target_iso):
             record = self._stamp_foresight(record, now)
         return record
 
@@ -1014,10 +1041,14 @@ class ReceiverEngine:
         if ddir.is_dir():
             for p in sorted(ddir.glob("round-*.json")):
                 rec = self._read_json(p)
+                if rec.get("status") == "EXPIRED_MISSING":
+                    dts = _parse_iso(crypto.drand_time_for_round(int(rec["round"])))
+                    obs.append((dts, 0, "drand_marginal", None, True))
+                    continue
                 if rec.get("status") != "VERIFIED":
                     continue
                 pulse = rec["pulse"]
-                dts = _parse_iso(pulse.get("time") or crypto.drand_time_for_round(int(pulse["round"])))
+                dts = _parse_iso(crypto.drand_time_for_round(int(pulse["round"])))
                 drnd = self._pulse_randomness("drand", pulse)
                 obs.append((dts, 0, "drand_marginal", evalue.matched_bits_from_bytes(drnd), False))
 
@@ -1037,15 +1068,16 @@ class ReceiverEngine:
 
         # --- 1. NQSN & NIST day slots (chronological) --------------------
         today = now.date()
-        if days is None:
+        scheduled_run = days is None
+        if scheduled_run:
             schedule_path = self._p("state", "SCHEDULE.json")
             if schedule_path.exists():
                 start = datetime.strptime(self._read_json(schedule_path)["first_day"], "%Y-%m-%d").date()
             else:
-                start = today
+                start = datetime.strptime("2026-12-07", "%Y-%m-%d").date()
                 self._write_new(schedule_path, {"schema": f"{SCHEMA}/schedule", "first_day": start.isoformat(), "created_utc": iso_z(now)})
             if start > today:
-                raise EngineError("clock precedes persisted schedule")
+                days = []
             days = [start + timedelta(days=i) for i in range((today-start).days+1)
                     if not self.nqsn_slot_path(start+timedelta(days=i)).exists()
                     and not self.nqsn_expired_path(start+timedelta(days=i)).exists()
@@ -1077,17 +1109,40 @@ class ReceiverEngine:
                     nist_random_by_day[day] = self._pulse_randomness("nist",
                                                                      nrec["pulse"])
 
-        # --- 2. drand latest ---------------------------------------------
-        drand_pulse = None
+        # Production sampling uses fixed UTC slots, not whichever latest pulse
+        # happens to be returned. Explicit days remain an offline test seam.
+        drand_pulses = []
         if self.process_drand:
-            drand_slot = self.process_drand_latest(now)
-            report["drand"] = {k: v for k, v in drand_slot.items()
-                               if k != "pulse"}
-            if drand_slot["status"] == "VERIFIED":
-                drand_pulse = drand_slot["pulse"]
+            slots = []
+            if scheduled_run:
+                for i in range(max(0, (today-start).days+1)):
+                    d = start+timedelta(days=i)
+                    for hour in (0,6,12,18):
+                        t = datetime(d.year,d.month,d.day,hour,17,tzinfo=timezone.utc)
+                        if t > now:
+                            break
+                        rnd = 1 + (int(t.timestamp())-DRAND_GENESIS)//DRAND_PERIOD
+                        if self.drand_path(rnd).exists() or self._p("archive","drand",f"round-{rnd}-EXPIRED_MISSING.json").exists():
+                            continue
+                        slot = self.process_drand_fixed(rnd, t, now)
+                        slots.append(slot)
+                        if slot["status"] == "PENDING":
+                            break
+                    if slots and slots[-1]["status"] == "PENDING":
+                        break
+            else:
+                slots = [self.process_drand_latest(now)]
+            report["drand"] = [{k:v for k,v in slot.items() if k!="pulse"} for slot in slots]
+            drand_pulses = [slot["pulse"] for slot in slots if slot["status"]=="VERIFIED"]
 
-        # --- 3. Plane 2: decode frames from verified pulses --------------
-        for day in days:
+        # --- 3. Plane 2: decode archived pulses, including recovered terminal slots.
+        for source, by_day in (("nqsn",nqsn_random_by_day),("nist",nist_random_by_day)):
+            for path in self._p("archive",source).glob("*.json"):
+                record = self._read_json(path)
+                if record.get("status") == "VERIFIED":
+                    d = datetime.strptime(record["day"],"%Y-%m-%d").date()
+                    by_day[d] = self._pulse_randomness(source,record["pulse"])
+        for day in sorted(set(nqsn_random_by_day) | set(nist_random_by_day)):
             if day in nqsn_random_by_day:
                 wire = nqsn_random_by_day[day]
                 rec = self.decode_pulse_frames("nqsn", day.isoformat(), wire,
@@ -1106,7 +1161,12 @@ class ReceiverEngine:
                     report["frames"].append({"source": "nist",
                                              "pulse_id": day.isoformat(),
                                              "type_name": nrec["type_name"]})
-        if drand_pulse is not None:
+        drand_by_round = {p["round"]:p for p in drand_pulses}
+        for path in self._p("archive","drand").glob("round-*.json"):
+            record = self._read_json(path)
+            if record.get("status") == "VERIFIED":
+                drand_by_round[record["round"]] = record["pulse"]
+        for drand_pulse in drand_by_round.values():
             wire = self._pulse_randomness("drand", drand_pulse)
             rec = self.decode_pulse_frames("drand", str(drand_pulse["round"]),
                                            wire, "RS-256", now)
@@ -1401,6 +1461,10 @@ class ReceiverEngine:
                     dres = crypto.verify_drand_pulse(pulse, expected_round=rec.get("round"))
                     if not dres.get("verified"):
                         raise EngineError(f"{path}: drand BLS12-381 re-verification failed")
+                    if self._p("state","SCHEDULE.json").exists():
+                        slot = _parse_iso(crypto.drand_time_for_round(pulse["round"]))
+                        if slot.minute != 17 or slot.hour not in (0,6,12,18) or slot.second != 0 or not slot <= _parse_iso(rec["fetched_utc"]) < slot+timedelta(days=1):
+                            raise EngineError("drand archive outside fixed slot/window")
                 else:
                     raise EngineError(f"{path}: unknown source {source!r}")
                 count[source if source in count else "nqsn"] += 1
