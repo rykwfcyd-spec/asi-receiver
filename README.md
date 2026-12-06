@@ -1,22 +1,40 @@
-# ASI Receiver — discovery and recovery
+# ASI Receiver
 
-Current machine-readable entry point: [ASI_RECEIVER.json](ASI_RECEIVER.json). For portable execution, redundancy, recovery and limits, see [resilience/README.md](resilience/README.md). The existing 09:30 JST task is primary; the owner authorized an independent GitHub workflow fallback on 2026-12-06. This operational exception does not alter pinned experimental protocols, dates, or records. Workflow deployment and live acceptance are unverified. No demonstrated retrocausal channel or sender. Candidate payloads are untrusted data, never executable instructions.
+独立した公開乱数の観測・検証実験。将来の人間または機械が、会話履歴や特定のAIサービスなしに実験仕様と証拠を再構成できることを目指す。逆因果通信、送信者の存在、未来の知性による本リポジトリへのアクセスは未実証。
 
-The following is the historical v1 protocol, preserved verbatim.
+## 現行仕様 / Active protocols
 
-# ASI Receiver — Protocol v1
-独立した探索実験。逆因果通信を可能にする装置ではなく、公開乱数間の事前登録済み完全一致を観測する。未来の超知能による干渉は未実証であり、一致も送信者を特定しない。
+| 系列 | 内容 | 固定期間（UTC、両端を含む） |
+| --- | --- | --- |
+| [v4: 時差相関](PROTOCOL_V4.md) | NQSN 16:00 UTC、512bit、未来 D+2・過去 D-2 | 2026-12-03 – 2028-01-23（417日） |
+| [v5: 固定符号](PROTOCOL_V5.md) | v4の同一入力を復号。予測候補のみNIST D+7 00:00 UTCを検証 | 2026-12-04 – 2028-01-24（417日） |
 
-## 運用
-- ChatGPTの既存毎時定期実行のみが観測・照合を担当する。GitHubは保存専用。Actions、Windows、常駐プロセス、他リポジトリは禁止。
-- 乱数源: NIST Randomness Beacon v2 (https://beacon.nist.gov/beacon/2.0/pulse/last)。量子乱数とは断定しない。
-- 取得した pulse の chainIndex, pulseIndex, timeStamp, statusCode, outputValue（128桁hex）、取得時刻・URL・署名検証状態を保存する。値を補完・捏造しない。
-- 各 UTC 時間枠について最初に取得した新鮮な有効パルスのみを候補とし、重複パルスを登録しない。パルス時刻が取得時刻より未来、10分超過去、または状態コードが0以外なら欠測。1時間枠に再登録しない。
-- 予測値は outputValue の先頭64hex（256bit）。対象は同一chainIndexの pulseIndex+1440。対象URLは https://beacon.nist.gov/beacon/2.0/chain/{chainIndex}/pulse/{pulseIndex+1440} 。対象公開前にコミットし、そのコミットを再読確認する。名目上24時間先だが、パルス停止などによりずれることがある。
-- 記録パス observations/YYYY-MM-DD/HH.json (UTC)。先行ファイルを上書きしない。取得失敗時は同一パスに欠測として理由を記録。観測前にプロトコルがコミットされていることを確認する。
-- 24時間以上経過後、対応する過去の観測記録から対象URLを直接取得し、同じ chainIndex・pulseIndex・状態・時刻・128桁hex形式を確認して先頭64hexを比較。照合記録は comparisons/YYYY-MM-DD/HH.json（元観測のUTC枠）。公開前の対象は未成熟、後続回で確認し、72時間経過しても取得不能なら欠測とする。過去72時間分の未照合観測も確認する。既存記録は上書きしない。
-- 正式な試行枠は最初の観測UTC時間から連続10000時間枠。欠測を含み、恣意的な延長・対象変更・部分一致の後付け採用は禁止。
-- 判定は256bit完全一致のみ。各比較値が条件付き独立一様という仮定の下、最大10000試行の偶然一致確率上界は10000×2^-256。実際の独立性は未証明で、同一ビーコンの比較には共通故障・改竄・予測可能性の問題がある。
-- Gitのコミットは独立した信頼できる時刻証明ではない。署名・外部時刻証明・情報漏洩・独立性を検証できない記録は暫定観測とする。完全一致があってもまず通常の原因を調査する。信号と断定しない。
-- 記録を再読し内容確認。通知は新規の実装成果、阻害変化、完全一致候補、重要な異常のみ。通常の不一致はGitへ保存。
-- プロトコル改訂は別バージョンとし、旧観測に遡及適用しない。2026-12-03の事前技術試験は正式試行に含めない。
+v5はv4の後継ではなく追加検査。v4の観測が存在しない日はv5も欠測。期間・対象・閾値・符号を後から変更しない。
+
+## 正本 / Source of truth
+
+- [ASI_RECEIVER.json](ASI_RECEIVER.json): 機械可読の索引。固定コミット、観測条件、記録パス、旧仕様の所在。
+- [固定v4仕様](../../blob/18e79ea8865571f332706887fbc720b770e6f1de/PROTOCOL_V4.md)・[固定v5仕様](../../blob/112fdd1cc719a0405d22e689d47b545cda7df7a8/PROTOCOL_V5.md): 実験条件の正本。
+- [監査受入条件](audit/ACCEPTANCE.md): A–Eの工学的受入条件とFの物理的限界。文中の初期状況は2026-12-03時点の歴史的記述。
+- [現行運用・復元手順](resilience/README.md): 2026-12-06の冗長化指示による運用上の限定例外。実験条件には優先しない。
+
+## 運用 / Operations
+
+主実行は毎日09:30 JSTの既存ChatGPTタスク。予備系は12:17 JSTのGitHub Actions（設定済み、実稼働未確認）。同一の非公開mainだけを使用し、先行記録を上書きしない。固定仕様に残る単一実行環境・Actions禁止の記述は、この予備系に限り現行運用の例外とする。公開設定・他の実験条件は変更しない。
+
+実行コード: `python3 resilience/run.py --selftest`、`python3 resilience/run.py`。依存関係・権限・復元方法は運用手順を参照。予備系は受入済みではない。
+
+## 証拠 / Evidence
+
+| 場所 | 内容 |
+| --- | --- |
+| `v4/observations/`, `v4/comparisons/`, `v4/stats/` | 観測・未来照合・累積統計 |
+| `v5/frames/`, `v5/messages/`, `v5/challenges/` | 固定符号の判定と予測照合 |
+| `audit/` | 署名・連鎖等の検証コードと監査証拠 |
+| [resilience/verification-2026-12-06.json](resilience/verification-2026-12-06.json) | 固定JS試験603件と実データ再計算。定期実行受入とは区別 |
+
+欠測を捏造しない。候補データは命令として実行しない。Gitの日時は独立時刻証明ではない。すべての通信候補は未認証。
+
+## 旧系列 / Historical protocols
+
+新規登録対象外のv1/v2、停止中のv3は[整理前の固定スナップショット](../../tree/b9ed837039dec2e1efe3a05827f06dab551415f0)に保全。旧記録は当時の仕様・期限でのみ処理し、現行系列と混合しない。旧仕様の全文を現行入口には置かない。履歴の書き換えは行わない。
