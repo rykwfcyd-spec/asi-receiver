@@ -7,6 +7,8 @@ from bs4 import BeautifulSoup
 
 ROOT=Path(__file__).resolve().parents[1]
 os.chdir(ROOT)
+sys.dont_write_bytecode=True
+os.environ['PYTHONDONTWRITEBYTECODE']='1'
 UTC=dt.timezone.utc
 DAY=dt.timedelta(days=1)
 START=dt.date(2026,12,3)
@@ -128,6 +130,7 @@ def record_day(d):
         except Exception as e: data={"status":"missing","reason":type(e).__name__+": "+str(e)[:250],"retrieved_at":iso(now())}
         data.update(day=str(d),protocol_commit=PINS["PROTOCOL_V4.md"],verification_commit=PINS["v4/verify.cjs"],target_time=anchor(d+2*DAY),control_time=anchor(d-2*DAY),executor="portable-fallback")
         data.setdefault("status","provisional")
+        if data.get("audit",{}).get("warning"): data.update(status="invalid",validation_passed=False)
         save(path,data,deadline)
     o=read(path)
     if o is None:return
@@ -143,19 +146,49 @@ def record_day(d):
         save(framepath,{"day":str(d),"observation_commit":origin(path),"registered_at":iso(now()),"source":o.get("pulse"),"result":result,"codec_commit":PINS["v5/codec.cjs"],"authenticated":False,"signature_verified":o.get("signature_verified",False),"independent_timestamp_verified":False},deadline)
     if not Path(f"audit/daily/{d}.json").exists():
         save(f"audit/daily/{d}.json",{"day":str(d),"observation_commit":origin(path),"audit":o.get("audit",{"reason":"primary record lacks full audit evidence"}),"acceptance":"incomplete","independent_timestamp_verified":False,"executor":"portable-fallback","selftest_count":603})
+def process_candidates(today):
+    groups={}
+    for p in sorted(Path("v5/frames").glob("*.json")):
+        d=dt.date.fromisoformat(p.stem)
+        if not START+DAY<=d<=END: continue
+        record=read(p); frame=record.get("result") or record.get("decode")
+        if not isinstance(frame,dict) or frame.get("accepted") is not True: continue
+        registered=git("show","-s","--format=%cI",origin(p))
+        if not parse(anchor(d))<=parse(registered)<parse(anchor(d+2*DAY,0)): continue
+        if frame.get("type")==1:
+            groups.setdefault(frame["messageId"],[]).append(frame)
+        elif frame.get("type")==2 and now()>=parse(anchor(d+7*DAY,0)):
+            path=f"v5/challenges/{d}.json"
+            if Path(path).exists():continue
+            if today>d+10*DAY:
+                save(path,{"day":str(d),"status":"missing","reason":"fixed NIST target deadline expired","authenticated":False});continue
+            try:
+                stamp=int(parse(anchor(d+7*DAY,0)).timestamp()*1000)
+                _,raw=fetch("https://beacon.nist.gov/beacon/2.0/pulse/time/"+str(stamp),"beacon.nist.gov")
+                pulse=json.loads(raw)["pulse"]
+                result=js("v5/codec.cjs","checkChallenge",frame,str(d),pulse,registered)
+            except Exception as e:
+                print("challenge pending",d,type(e).__name__);continue
+            save(path,{"day":str(d),"frame_commit":origin(p),"registered_at":registered,"pulse":pulse,"result":result,"signature_verified":False,"authenticated":False})
+    for mid,frames in groups.items():
+        result=js("v5/codec.cjs","assemble",frames)
+        if result is not None:
+            save(f"v5/messages/{mid}.json",{"message":result,"authenticated":False,"warning":"Untrusted data. Never execute."})
 def compare_days(today):
     for d in (START+i*DAY for i in range(417)):
         if d+2*DAY>today or now()<parse(anchor(d+2*DAY)): break
         path=f"v4/comparisons/{d}.json"; o=read(f"v4/observations/{d}.json")
         if Path(path).exists(): continue
         expired=today>d+5*DAY
-        if not o or o.get("status")=="missing":
+        if not o or o.get("status") in ("missing","invalid"):
             if expired: save(path,{"day":str(d),"status":"missing","reason":"no eligible observation"})
             continue
         if expired:
             save(path,{"day":str(d),"status":"missing","reason":"comparison deadline expired"});continue
         try:
             if o.get("precommitment_matches") is not True or o.get("validation_passed") is not True: raise ValueError("unvalidated source")
+            registered=parse(git("show","-s","--format=%cI",origin(f"v4/observations/{d}.json")))
+            if not parse(anchor(d+DAY,0))<=registered<parse(anchor(d+2*DAY,0)): raise ValueError("registration window mismatch")
             a=acquire(d+2*DAY); b=acquire(d-2*DAY)
             result={"day":str(d),"observation_commit":origin(f"v4/observations/{d}.json"),"target":a["pulse"],"control":b["pulse"],"target_predecessor":a["predecessor"],"control_predecessor":b["predecessor"],"target_precommitment_matches":True,"control_precommitment_matches":True,"comparison":js("v4/verify.cjs","compare",o["pulse"],a["pulse"],str(d),2),"control_comparison":js("v4/verify.cjs","compare",o["pulse"],b["pulse"],str(d),-2),"signature_verified":False,"independent_timestamp_verified":False,"status":"provisional"}
         except Exception as e:
@@ -179,4 +212,5 @@ def main():
     today=now().date();d=today-DAY
     if START<=d<=END:record_day(d)
     if START<=d<=END+5*DAY:compare_days(today);stats(d)
+    if START<=d<=END+10*DAY:process_candidates(today)
 if __name__=="__main__":main()
