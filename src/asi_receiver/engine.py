@@ -477,11 +477,18 @@ class ReceiverEngine:
                             profile: str, now: datetime) -> dict | None:
         """Decode one verified pulse's randomness as an RS frame and store the
         accepted frame record under ``signals/frames/`` (append-only)."""
+        path = self._p("signals", "frames", f"{source}-{pulse_id}.json")
+        rejection = self._p("signals","rejections", f"{source}-{pulse_id}.json")
+        if path.exists():
+            return self._read_json(path)
+        if rejection.exists():
+            return None
         try:
             out = codec.decode_frame(profile, wire)
         except (codec.CodecError, rs.RSDecodeError) as exc:
             self._log("info", "no_frame_in_pulse", source=source,
                       pulse_id=str(pulse_id), reason=str(exc))
+            self._write_new(rejection, {"schema":f"{SCHEMA}/frame-rejection","source":source,"pulse_id":str(pulse_id),"profile":profile,"wire_sha256":sha256_hex(wire),"reason":str(exc)})
             return None
         rec = {
             "schema": f"{SCHEMA}/frame",
@@ -1288,6 +1295,7 @@ class ReceiverEngine:
             "seq": seq,
             "data_merkle_root": root_info["data_merkle_root"],
             "leaf_count": root_info["leaf_count"],
+            "leaf_manifest": root_info["leaf_manifest"],
             "computed_utc": iso_z(now),
             "tsr": None,
         }
@@ -1295,6 +1303,9 @@ class ReceiverEngine:
             try:
                 der = self.tsa_requester(bytes.fromhex(root_info["data_merkle_root"]))
                 info = tsa.parse_tsr(der)
+                check = tsa.verify_tsr_crypto(der, self.tsa_cas, self.tsa_extra_certs)
+                if not check.get("crypto_verified") or info.get("message_imprint_hash_hex") != root_info["data_merkle_root"]:
+                    raise ValueError("ledger TSA proof failed")
                 import base64
                 tsr_path = ldir / f"merkle-{seq:03d}.tsr"
                 self._write_new(tsr_path, {
@@ -1496,6 +1507,28 @@ class ReceiverEngine:
                 if sha256_hex(wire) != rec["frame_sha256"]:
                     raise EngineError(f"{path}: frame sha256 drift")
                 n += 1
+            for path in sorted(self._p("archive").rglob("*.json")):
+                record = self._read_json(path)
+                if record.get("status") != "VERIFIED":
+                    continue
+                source = record["source"]
+                pid = str(record["round"] if source=="drand" else record["day"])
+                accepted = self._p("signals","frames",f"{source}-{pid}.json")
+                rejected = self._p("signals","rejections",f"{source}-{pid}.json")
+                if accepted.exists() == rejected.exists():
+                    raise EngineError("missing or conflicting frame decision")
+                if rejected.exists():
+                    rej = self._read_json(rejected)
+                    wire = self._pulse_randomness(source, record["pulse"])
+                    profile = "RS-256" if source=="drand" else "RS-512"
+                    if rej["wire_sha256"] != sha256_hex(wire) or rej["profile"] != profile:
+                        raise EngineError("frame rejection evidence mismatch")
+                    try:
+                        codec.decode_frame(profile, wire)
+                    except (codec.CodecError, rs.RSDecodeError):
+                        pass
+                    else:
+                        raise EngineError("accepted wire falsely recorded as rejected")
             return {"frames": n}
         check("frames", _check_frames)
 
@@ -1581,6 +1614,8 @@ class ReceiverEngine:
                         source = {1:"nqsn", 2:"nist", 3:"drand"}[parent["target_source"]]
                         evidence = rec["target"]["evidence"]
                         randomness = self._verify_pulse_evidence(source, evidence, parent["target_time_iso"])
+                        if rec["target"].get("source") != source or rec["target"].get("randomness_prefix_hex") != randomness[:11].hex():
+                            raise EngineError("resolution target metadata mismatch")
                         if not self._source_key_pinned(source, evidence):
                             raise EngineError("foresight target source key is unpinned")
                         if randomness[:11].hex() != parent["prediction_prefix_hex"]:
@@ -1682,5 +1717,23 @@ class ReceiverEngine:
                     "data_merkle_root": root_info["data_merkle_root"],
                     "leaf_count": root_info["leaf_count"]}
         check("merkle_ack", _check_merkle)
+        def _check_ledger():
+            import base64
+            count = sealed = 0
+            for path in sorted(self._p("ledger").glob("*/merkle-*.json")):
+                rec = self._read_json(path)
+                manifest = rec["leaf_manifest"]
+                if len(manifest) != rec["leaf_count"] or tsa.root_from_manifest(manifest) != rec["data_merkle_root"]:
+                    raise EngineError("historical ledger manifest root mismatch")
+                if rec.get("tsr") is not None:
+                    raw = self._read_json(path.with_suffix(".tsr"))
+                    der = base64.b64decode(raw["tsr_base64"], validate=True)
+                    proof = tsa.verify_tsr_crypto(der, self.tsa_cas, self.tsa_extra_certs)
+                    if not proof.get("crypto_verified") or tsa.parse_tsr(der).get("message_imprint_hash_hex") != rec["data_merkle_root"]:
+                        raise EngineError("historical ledger TSA proof invalid")
+                    sealed += 1
+                count += 1
+            return {"checkpoints":count,"sealed":sealed}
+        check("historical_ledger", _check_ledger)
 
         return report
