@@ -217,10 +217,12 @@ def fetch_nqsn_time(target_iso: str, max_day_hops: int = 10) -> dict:
     previous = _unwrap_pulse(get_json(_reference_url(prev_ref, NQSN_HOST)))
     cert_pem = fetch_nqsn_certificate(pulse["certificateId"])
 
+    previous_cert_pem = cert_pem if previous["certificateId"] == pulse["certificateId"] else fetch_nqsn_certificate(previous["certificateId"])
     verif = crypto.verify_beacon20_pulse(pulse, cert_pem, NQSN_HOST)
+    previous_verif = crypto.verify_beacon20_pulse(previous, previous_cert_pem, NQSN_HOST)
     pair = crypto.verify_beacon20_pair(pulse, previous, NQSN_HOST)
     verified = (
-        bool(verif.get("verified"))
+        bool(verif.get("verified")) and bool(previous_verif.get("verified"))
         and bool(pair.get("previous_link_valid"))
         and bool(pair.get("precommitment_valid"))
         and bool(pair.get("adjacent"))
@@ -233,6 +235,8 @@ def fetch_nqsn_time(target_iso: str, max_day_hops: int = 10) -> dict:
         "pulse": pulse,
         "previous": previous,
         "certificate_pem": cert_pem,
+        "previous_certificate_pem": previous_cert_pem,
+        "previous_verification": previous_verif,
         "verification": verif,
         "pair_check": pair,
         "verified": verified,
@@ -288,13 +292,16 @@ def fetch_nist_time(target_iso: str) -> dict:
             cert_pem = None  # NIST cert not pre-pinned; verify when observable
 
     verif = {"verified": False, "certificate_available": False}
+    previous_verif = {"verified": False}
+    previous_cert_pem = None
     pair = None
     if cert_pem is not None:
         verif = crypto.verify_beacon20_pulse(pulse, cert_pem, NIST_HOST)
         if previous is not None:
+            previous_cert_pem = cert_pem if previous["certificateId"] == pulse["certificateId"] else _get(f"{NIST_BASE}/beacon/2.0/certificate/{previous['certificateId']}").decode("utf-8")
+            previous_verif = crypto.verify_beacon20_pulse(previous, previous_cert_pem, NIST_HOST)
             pair = crypto.verify_beacon20_pair(pulse, previous, NIST_HOST)
-    verified = bool(verif.get("verified")) and (
-        pair is None or (pair.get("previous_link_valid") and pair.get("precommitment_valid")))
+    verified = bool(verif.get("verified") and previous_verif.get("verified") and pair and all(pair.values()))
 
     return {
         "source": "nist",
@@ -302,6 +309,8 @@ def fetch_nist_time(target_iso: str) -> dict:
         "pulse": pulse,
         "previous": previous,
         "certificate_pem": cert_pem,
+        "previous_certificate_pem": previous_cert_pem,
+        "previous_verification": previous_verif,
         "verification": verif,
         "pair_check": pair,
         "verified": verified,
