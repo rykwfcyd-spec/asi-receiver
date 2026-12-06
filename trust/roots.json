@@ -23,7 +23,13 @@
       "expected_host": "beacon.nist.gov",
       "period_ms": 60000,
       "output_width_bits": 512,
-      "signature_scheme": "RSASSA-PKCS1-v1_5-SHA512"
+      "signature_scheme": "RSASSA-PKCS1-v1_5-SHA512",
+      "certificate": {
+        "trusted_certificate_ids": [
+          "5b6386e6ac8a993bac8d99d6549deda44af82f2fa4a0e9c0025b6474ab0cbfcab67bfff264fda41aac003b0c9ee7fb77d2938dc0f286fb73cc8fa79864ec0c18"
+        ],
+        "provenance": "https://csrc.nist.gov/projects/interoperable-randomness-beacons/beacon-20 (2026-10-23 official certificate notice; no exception to certificate hash or signature checks)"
+      }
     },
     "drand-quicknet": {
       "source_id": 3,
@@ -36,7 +42,8 @@
       "genesis": 1692803367,
       "period": 3,
       "output_width_bits": 256,
-      "verification": "Full BLS12-381 G1/G2 pairing + SHA-256(signature) == randomness"
+      "verification": "Full BLS12-381 G1/G2 pairing + SHA-256(signature) == randomness",
+      "provenance": "https://docs.drand.love/blog/2023/10/16/quicknet-is-live/"
     }
   },
   "tsa": {
@@ -44,19 +51,31 @@
       "https://freetsa.org/tsr",
       "https://timestamp.digicert.com"
     ],
-    "allowed_hosts": ["freetsa.org", "timestamp.digicert.com", "timestamp.sectigo.com"],
+    "allowed_hosts": [
+      "freetsa.org",
+      "timestamp.digicert.com",
+      "timestamp.sectigo.com"
+    ],
     "pinned_ca_dir": "trust/tsa_ca",
     "pinned_cas": [
       "trust/tsa_ca/freetsa_cacert.pem"
     ],
     "hash_algorithm_oid": "2.16.840.1.101.3.4.2.1",
-    "verification": "Full CMS SignedData signature + messageDigest + EKU(timeStamping) + X.509 CA chain + RFC 3161 §2.4.2 genTime + accuracy < target_time"
+    "verification": "CMS signature, messageDigest/contentType, issuer/serial, timestamping EKU and CA constraints; only configured FreeTSA root currently accepted; additional TSA root not provisioned"
   },
   "merkle": {
     "leaf_prefix": "ASI6-LEAF:",
     "node_prefix": "ASI6-NODE:",
-    "included": ["archive/**", "signals/**", "state/EVALUES.json"],
-    "excluded": ["state/ACK.json", "ledger/**"],
+    "included": [
+      "archive/**",
+      "signals/**",
+      "state/EVALUES.json",
+      "state/SCHEDULE.json"
+    ],
+    "excluded": [
+      "state/ACK.json",
+      "ledger/**"
+    ],
     "acyclic_dag": "data -> data_merkle_root -> state/ACK.json -> ledger/YYYY-MM-DD/merkle.json -> .tsr"
   }
 }
