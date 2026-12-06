@@ -1,0 +1,35 @@
+name: Receiver independent fallback
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+  push:
+    paths:
+      - 'resilience/**'
+      - '.github/workflows/receiver-fallback.yml'
+permissions:
+  contents: write
+concurrency:
+  group: asi-receiver-fallback
+  cancel-in-progress: false
+jobs:
+  receiver:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - name: Install pinned runtime dependencies
+        run: python3 -m pip install --user -r resilience/requirements.txt
+      - name: Pinned regression tests
+        run: python3 resilience/run.py --selftest
+      - name: Append-only daily fallback
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          git config user.name 'asi-receiver-fallback'
+          git config user.email 'asi-receiver-fallback@users.noreply.github.com'
+          python3 resilience/run.py
