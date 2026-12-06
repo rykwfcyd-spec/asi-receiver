@@ -47,3 +47,6 @@ PYTHONPATH=src python3 -m asi_receiver run --commit       # Live ingestion, dete
 ```
 
 All decoded payloads are stored strictly as inert hex/JSON data and never executed.
+
+## Assurance
+The receiver records data, not instructions. Live acceptance requires sustained authenticated acquisition, replay and durable retention; empty-state verification and fixture tests do not establish it. Prediction verification requires a configured source-key pin and complete target evidence. The 16-bit key ID is a routing hint; full assembled-key hashes are timestamp-bound before prediction issuance. See SPEC.md for limits.
