@@ -1,0 +1,28 @@
+{
+  "date": "2026-12-06",
+  "environment": "isolated JavaScript execution; not scheduled GitHub runner",
+  "codec_commit": "2f46b199d758425211aae4e0566988ad958f9382",
+  "codec_selftest": 603,
+  "verifier_commit": "5ff48b85ca37d4410c2211f254485dcc6b4e56e3",
+  "replayed_day": "2026-12-03",
+  "future": {
+    "n": 512,
+    "s": 250,
+    "exact": false
+  },
+  "control": {
+    "n": 512,
+    "s": 247,
+    "exact": false
+  },
+  "bound": {
+    "logp": 0,
+    "p": 1,
+    "candidate": false
+  },
+  "workflow_commit": "e1ea844be22eb3c1cc0197b8fcc040066dd3dae7",
+  "workflow_run_observed": false,
+  "python_live_test": false,
+  "independent_time_verified": false,
+  "acceptance": "incomplete"
+}
