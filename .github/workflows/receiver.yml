@@ -9,16 +9,43 @@ on:
   pull_request:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: asi-receiver-v6
   cancel-in-progress: false
 
 jobs:
-  receiver:
+  tests:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 90
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned runtime dependencies
+        run: python3 -m pip install --user -r requirements.txt
+      - name: Unit & E2E test suite
+        run: python3 -m unittest discover -s tests -v
+      - name: Deterministic selftest & offline replay verify
+        run: |
+          python3 -m asi_receiver selftest
+          python3 -m asi_receiver verify
+      - name: Read-only live probe (not a formal observation)
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        continue-on-error: true
+        run: python3 -m asi_receiver probe
+  receiver:
+    needs: tests
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
     env:
       PYTHONDONTWRITEBYTECODE: '1'
       PYTHONPATH: src
@@ -28,16 +55,11 @@ jobs:
           fetch-depth: 0
       - name: Install pinned runtime dependencies
         run: python3 -m pip install --user -r requirements.txt
-      - name: Unit & E2E test suite
-        run: python3 -m unittest discover -s tests -v
-      - name: Deterministic selftest & offline replay verify
-        run: |
-          python3 -m asi_receiver selftest
-          python3 -m asi_receiver verify
       - name: Scheduled deterministic ingestion & atomic commit
-        if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         run: |
           git config user.name 'asi-receiver-v6'
           git config user.email 'asi-receiver-v6@users.noreply.github.com'
           python3 -m asi_receiver run --commit
           git push origin HEAD:main
+          git fetch origin main
+          git merge-base --is-ancestor HEAD origin/main

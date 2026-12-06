@@ -118,9 +118,47 @@ def _build_signed_tsr(
     return tsa._der_seq(tsa._der_seq(tsa._der_int(status)), token)
 
 
+# Synthetic signed beacon pairs are test-only, never part of the live ledger.
+_BEACON_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+_BEACON_NAME = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Test-only beacon")])
+_BEACON_CERT = (x509.CertificateBuilder().subject_name(_BEACON_NAME).issuer_name(_BEACON_NAME)
+    .public_key(_BEACON_KEY.public_key()).serial_number(3456)
+    .not_valid_before(datetime(2026,1,1,tzinfo=timezone.utc))
+    .not_valid_after(datetime(2031,1,1,tzinfo=timezone.utc))
+    .sign(_BEACON_KEY, hashes.SHA256()).public_bytes(serialization.Encoding.PEM))
+_BEACON_ID = hashlib.sha512(_BEACON_CERT).hexdigest()
+
+def _sign_pair(result, host):
+    import copy
+    p = result["pulse"]
+    p["certificateId"] = _BEACON_ID
+    prev = copy.deepcopy(p)
+    prev["pulseIndex"] -= 1
+    prev["uri"] = f"https://{host}/beacon/2.0/chain/{p['chainIndex']}/pulse/{prev['pulseIndex']}"
+    prev["timeStamp"] = (datetime.fromisoformat(p["timeStamp"].replace("Z","+00:00")) - timedelta(minutes=1)).isoformat(timespec="milliseconds").replace("+00:00","Z")
+    prev["precommitmentValue"] = hashlib.sha512(bytes.fromhex(p["localRandomValue"])).hexdigest()
+    def sign(x):
+        msg = crypto.message(x, host)
+        sig = _BEACON_KEY.sign(msg, padding.PKCS1v15(), hashes.SHA512())
+        x["signatureValue"] = sig.hex()
+        x["outputValue"] = hashlib.sha512(msg+sig).hexdigest()
+    sign(prev)
+    for link in p["listValues"]:
+        if link["type"] == "previous":
+            link.update(uri=prev["uri"], value=prev["outputValue"])
+    sign(p)
+    result.update(previous=prev, certificate_pem=_BEACON_CERT.decode("ascii"),
+                  previous_certificate_pem=_BEACON_CERT.decode("ascii"))
+    return result
+
+def _pin_test_beacon(root):
+    path = root / "trust" / "roots.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"sources": {s: {"certificate": {"trusted_certificate_ids": [_BEACON_ID]}} for s in ("nqsn","nist")}}))
+
 def _mock_nqsn_result(day_utc: date, wire: bytes, pulse_idx: int = 100) -> dict:
     ts = f"{day_utc.isoformat()}T16:00:00.000Z"
-    return {
+    return _sign_pair({
         "source": "nqsn",
         "day_utc": day_utc.isoformat(),
         "anchor_timeStamp": ts,
@@ -150,12 +188,12 @@ def _mock_nqsn_result(day_utc: date, wire: bytes, pulse_idx: int = 100) -> dict:
         "verification": {"verified": True},
         "pair_check": {"adjacent": True, "previous_link_valid": True, "precommitment_valid": True},
         "verified": True,
-    }
+    }, "quantum-entropy.sg")
 
 
 def _mock_nist_result(target_iso: str, randomness: bytes, pulse_idx: int = 500) -> dict:
     ts = target_iso if target_iso.endswith(".000Z") else target_iso.replace("Z", ".000Z")
-    return {
+    return _sign_pair({
         "source": "nist",
         "target_iso": ts,
         "pulse": {
@@ -179,7 +217,7 @@ def _mock_nist_result(target_iso: str, randomness: bytes, pulse_idx: int = 500) 
             "outputValue": "00" * 64,
         },
         "verified": True,
-    }
+    }, "beacon.nist.gov")
 
 
 class TestEngineStateMachine(unittest.TestCase):
@@ -243,6 +281,7 @@ class TestEngineStateMachine(unittest.TestCase):
     def test_closed_loop_cms_signed_foresight_and_ed25519_pop_authenticates_key(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
+            _pin_test_beacon(root)
             priv = ed25519.Ed25519PrivateKey.generate()
             key_bytes = priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
             kid = crypto.derive_key_id(1, key_bytes)
@@ -276,8 +315,9 @@ class TestEngineStateMachine(unittest.TestCase):
                 process_drand=False,
                 use_tsa=True,
             )
-            rep1 = engine.run_cycle(days=sorted(wires.keys()), now=datetime(2026, 12, 14, 1, 0, tzinfo=timezone.utc))
-            self.assertEqual(rep1["keys"], [kid])
+            for d in sorted(wires):
+                rep1 = engine.run_cycle(days=[d], now=datetime.combine(d+timedelta(days=1), datetime.min.time(), timezone.utc)+timedelta(hours=1))
+            self.assertTrue((root / "signals" / "keys" / f"{kid:04x}.json").exists())
 
             rep2 = engine.run_cycle(days=[date(2026, 12, 13)], now=datetime(2026, 12, 20, 1, 0, tzinfo=timezone.utc))
             self.assertEqual(rep2["foresight_resolved"][0]["status"], "foresight_verified")
@@ -331,6 +371,7 @@ class TestEngineStateMachine(unittest.TestCase):
     def test_late_tsa_accuracy_blocks_key_promotion(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
+            _pin_test_beacon(root)
             key_bytes = bytes(range(32))
             kid = crypto.derive_key_id(1, key_bytes)
             target_iso = "2026-12-20T00:00:00Z"
@@ -357,10 +398,67 @@ class TestEngineStateMachine(unittest.TestCase):
                 process_drand=False,
                 use_tsa=True,
             )
-            engine.run_cycle(days=sorted(wires.keys()), now=datetime(2026, 12, 14, 1, 0, tzinfo=timezone.utc))
+            for d in sorted(wires):
+                engine.run_cycle(days=[d], now=datetime.combine(d+timedelta(days=1), datetime.min.time(), timezone.utc)+timedelta(hours=1))
             rep2 = engine.run_cycle(days=[date(2026, 12, 13)], now=datetime(2026, 12, 20, 1, 0, tzinfo=timezone.utc))
             self.assertEqual(rep2["foresight_resolved"][0]["status"], "tsr_pre_issuance_failed")
             self.assertEqual(json.loads((root / "signals" / "keys" / f"{kid:04x}.json").read_text(encoding="utf-8"))["status"], "assembled")
+
+    def test_late_success_is_missing_without_fetch(self):
+        with tempfile.TemporaryDirectory() as td:
+            def unexpected(*args):
+                self.fail("network fetch outside registration window")
+            eng = ReceiverEngine(td, nqsn_fetch=unexpected, nist_fetch=unexpected, use_tsa=False, process_drand=False)
+            d = date(2026,12,10)
+            for fn in (eng.process_nqsn_day, eng.process_nist_day):
+                self.assertEqual(fn(d, datetime(2026,12,10,15,tzinfo=timezone.utc))["status"], "PENDING")
+                self.assertEqual(fn(d, datetime(2026,12,12,0,tzinfo=timezone.utc))["status"], "EXPIRED_MISSING")
+
+    def test_missing_certificate_and_fabricated_frame_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            d = date(2026,12,10)
+            e = ReceiverEngine(root, nqsn_fetch=lambda day: _mock_nqsn_result(day, b"\x42"*64),
+                               use_tsa=False, process_nist=False, process_drand=False)
+            e.run_cycle(days=[d], now=datetime(2026,12,11,1,tzinfo=timezone.utc))
+            self.assertTrue(e.verify()["ok"])
+            p = e.nqsn_slot_path(d)
+            data = json.loads(p.read_text())
+            del data["certificate_pem"]
+            p.write_text(json.dumps(data))
+            self.assertTrue(any("missing signed pulse" in x for x in e.verify()["errors"]))
+            wire = codec.encode_frame("RS-512", codec.STREAM_CHUNK, b"\x00\x01\x00\x00\x00\x01X")
+            (root / "signals" / "rejections" / f"nqsn-{d.isoformat()}.json").unlink()
+            e.decode_pulse_frames("nqsn", d.isoformat(), wire, "RS-512", datetime(2026,12,11,1,tzinfo=timezone.utc))
+            self.assertTrue(any("not derived from archived pulse" in x for x in e.verify()["errors"]))
+
+    def test_scheduled_outage_catches_up_without_backdating(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            def failing_fetch(_):
+                raise TransientFetchError("offline")
+            e = ReceiverEngine(root,nqsn_fetch=failing_fetch,nist_fetch=failing_fetch,
+                process_drand=False,use_tsa=False)
+            e.run_cycle(now=datetime(2026,12,11,12,tzinfo=timezone.utc))
+            self.assertTrue(e.nqsn_expired_path(date(2026,12,7)).exists())
+            self.assertTrue(e.nqsn_expired_path(date(2026,12,9)).exists())
+            self.assertFalse(e.nqsn_expired_path(date(2026,12,10)).exists())
+            self.assertTrue(e.verify()["ok"])
+            e.run_cycle(now=datetime(2026,12,13,12,tzinfo=timezone.utc))
+            self.assertTrue(e.nqsn_expired_path(date(2026,12,11)).exists())
+            self.assertTrue(e.verify()["ok"])
+
+    def test_historical_ledger_manifest_tamper(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            e = ReceiverEngine(root,use_tsa=False,process_nist=False,process_drand=False)
+            e.run_cycle(days=[],now=datetime(2026,12,11,12,tzinfo=timezone.utc))
+            self.assertTrue(e.verify()["ok"])
+            p = next((root/"ledger").rglob("merkle-*.json"))
+            r = json.loads(p.read_text())
+            r["data_merkle_root"] = "00"*32
+            p.write_text(json.dumps(r))
+            self.assertTrue(any("historical ledger manifest root mismatch" in x for x in e.verify()["errors"]))
 
     def test_cli_selftest_and_vectors(self):
         repo_root = Path(__file__).resolve().parents[1]

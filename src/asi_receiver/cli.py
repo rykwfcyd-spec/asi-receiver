@@ -199,8 +199,38 @@ def run_selftest(repo_root: Path) -> dict:
     else:
         checks["freetsa_cms_fixture"] = "skipped (fixture absent)"
 
-    return {"ok": True, "checks": checks}
+    return {"ok": all(not value.startswith("skipped") for value in checks.values()), "checks": checks}
 
+
+def probe_live(root: Path) -> dict:
+    """Read-only connectivity and cryptographic probe; never a formal trial."""
+    from . import ingest
+    from datetime import date
+    result = {"formal_observation":False,"sources":{}}
+    for name,fetch in (
+        ("nqsn",lambda: ingest.fetch_nqsn_anchor(date(2026,12,2))),
+        ("nist",lambda: ingest.fetch_nist_time("2026-12-02T16:00:00.000Z")),
+        ("drand",lambda: ingest.fetch_drand_round(34589855)),
+    ):
+        try:
+            res = fetch()
+            result["sources"][name] = {"ok":bool(res.get("verified")),
+                "verification": {k:v for k,v in (res.get("verification") or {}).items() if isinstance(v,(bool,int,str)) and k not in ("randomness_hex","signature_hex")},
+                "previous_verification": res.get("previous_verification"),
+                "pair_check": res.get("pair_check"), "certificate_id": res.get("pulse",{}).get("certificateId") }
+        except Exception as exc:
+            result["sources"][name] = {"ok":False,"reason":type(exc).__name__+": "+str(exc)[:300]}
+    try:
+        digest=hashlib.sha256(b"ASI6:read-only-live-probe").digest()
+        cas=tsa.load_trusted_tsa_cas(root)
+        extra=tsa.load_extra_tsa_certs(root)
+        token=tsa.request_tsa(digest,trusted_ca_pems=cas,extra_certs_pem=extra)
+        p=tsa.verify_pre_issuance(token,digest.hex(),"2030-01-01T00:00:00Z",trusted_ca_pems=cas,extra_certs_pem=extra)
+        result["sources"]["tsa"]={"ok":bool(p["crypto_verified"] and p["digest_match"])}
+    except Exception as exc:
+        result["sources"]["tsa"]={"ok":False,"reason":type(exc).__name__+": "+str(exc)[:300]}
+    result["ok"]=all(x["ok"] for x in result["sources"].values())
+    return result
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="asi-receiver", description="ASI Receiver v6 CLI")
@@ -210,6 +240,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("selftest", help="Run deterministic offline self-tests")
     sub.add_parser("vectors", help="Print verified RS-512 / RS-256 wire test vectors as JSON")
     sub.add_parser("verify", help="Offline full-repository replay verification")
+    sub.add_parser("probe", help="Read-only live connectivity and crypto test; no observation registration")
 
     p_run = sub.add_parser("run", help="Execute one ingestion / detection / ledger cycle")
     p_run.add_argument("--commit", action="store_true", help="Create one atomic git commit for new records")
@@ -226,6 +257,10 @@ def main(argv: list[str] | None = None) -> int:
         res = run_selftest(root)
         print(json.dumps(res, indent=2))
         return 0 if res["ok"] else 1
+    if args.cmd == "probe":
+        result = probe_live(root)
+        print(json.dumps(result, indent=2))
+        return 0 if result["ok"] else 1
     if args.cmd == "verify":
         engine = ReceiverEngine(root)
         res = engine.verify()

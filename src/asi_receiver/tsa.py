@@ -237,7 +237,7 @@ def _extract_signed_data_and_tst(tsr_der: bytes) -> tuple[int, _Elem | None, byt
         return status, signed_data, None, None
     encap = sd_fields[2]
     encap_kids = _children(encap)
-    if len(encap_kids) < 2 or encap_kids[1].tag != 0xA0:
+    if len(encap_kids) != 2 or encap_kids[0].tag != 0x06 or encap_kids[0].content != _OID_TST_INFO or encap_kids[1].tag != 0xA0:
         return status, signed_data, None, None
     ec_inner = _children(encap_kids[1])
     if not ec_inner or ec_inner[0].tag != 0x04:
@@ -341,6 +341,20 @@ def _verify_cert_chain(leaf: x509.Certificate, intermediates: list[x509.Certific
         return False
     visited: set[bytes] = set()
     cur = leaf
+    depth = 0
+    def ca_ok(cert, below):
+        try:
+            bc = cert.extensions.get_extension_for_class(x509.BasicConstraints).value
+            if not bc.ca or (bc.path_length is not None and below > bc.path_length):
+                return False
+            try:
+                if not cert.extensions.get_extension_for_class(x509.KeyUsage).value.key_cert_sign:
+                    return False
+            except x509.ExtensionNotFound:
+                pass
+            return True
+        except x509.ExtensionNotFound:
+            return False
     for _ in range(6):
         if not (cur.not_valid_before_utc <= at_time <= cur.not_valid_after_utc):
             return False
@@ -350,8 +364,8 @@ def _verify_cert_chain(leaf: x509.Certificate, intermediates: list[x509.Certific
         visited.add(fp)
         for root in roots:
             if cur.fingerprint(hashes.SHA256()) == root.fingerprint(hashes.SHA256()):
-                return True
-            if cur.issuer == root.subject:
+                return depth > 0 and ca_ok(root, depth-1)
+            if cur.issuer == root.subject and ca_ok(root, depth):
                 try:
                     cur.verify_directly_issued_by(root)
                     if root.not_valid_before_utc <= at_time <= root.not_valid_after_utc:
@@ -361,7 +375,7 @@ def _verify_cert_chain(leaf: x509.Certificate, intermediates: list[x509.Certific
         # Step up via intermediate
         next_cert = None
         for cand in intermediates:
-            if cand.subject == cur.issuer and cand.fingerprint(hashes.SHA256()) not in visited:
+            if cand.subject == cur.issuer and cand.fingerprint(hashes.SHA256()) not in visited and ca_ok(cand, depth):
                 try:
                     cur.verify_directly_issued_by(cand)
                     next_cert = cand
@@ -371,6 +385,7 @@ def _verify_cert_chain(leaf: x509.Certificate, intermediates: list[x509.Certific
         if next_cert is None:
             return False
         cur = next_cert
+        depth += 1
     return False
 
 
@@ -431,7 +446,7 @@ def verify_tsr_crypto(tsr_der: bytes, trusted_ca_pems: list[bytes],
 
     # Parse SignerInfo ::= SEQUENCE { version, sid, digestAlgorithm, [0] signedAttrs, signatureAlgorithm, signature }
     si = _children(sinfos[0])
-    if len(si) < 5:
+    if len(si) < 5 or len(sinfos) != 1:
         out["reason"] = "malformed_signer_info"
         return out
 
@@ -450,6 +465,9 @@ def verify_tsr_crypto(tsr_der: bytes, trusted_ca_pems: list[bytes],
     if idx + 1 >= len(si):
         out["reason"] = "missing_signature_fields"
         return out
+    if si[idx + 1].tag != 0x04:
+        out["reason"] = "invalid_signature_field"
+        return out
     sig_bytes = si[idx + 1].content
 
     # Locate signer certificate matching sid (IssuerAndSerialNumber SEQUENCE or [0] SKI)
@@ -459,7 +477,7 @@ def verify_tsr_crypto(tsr_der: bytes, trusted_ca_pems: list[bytes],
         if len(sid_parts) == 2 and sid_parts[1].tag == 0x02:
             target_serial = int.from_bytes(sid_parts[1].content, "big")
             for c in embedded_certs:
-                if c.serial_number == target_serial:
+                if c.serial_number == target_serial and c.issuer.public_bytes() == sid_parts[0].raw:
                     signer_cert = c
                     break
     elif sid_elem.tag == 0x80:
@@ -480,12 +498,25 @@ def verify_tsr_crypto(tsr_der: bytes, trusted_ca_pems: list[bytes],
 
     # Verify EKU includes TIME_STAMPING
     try:
-        eku = signer_cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
-        out["eku_time_stamping"] = ExtendedKeyUsageOID.TIME_STAMPING in eku
+        eku_ext = signer_cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage)
+        out["eku_time_stamping"] = eku_ext.critical and list(eku_ext.value) == [ExtendedKeyUsageOID.TIME_STAMPING]
     except x509.ExtensionNotFound:
         out["eku_time_stamping"] = False
 
     gen_time = info["gen_time"]
+    try:
+        if signer_cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca:
+            out["reason"] = "tsa_signer_is_ca"
+            return out
+    except x509.ExtensionNotFound:
+        pass
+    try:
+        ku = signer_cert.extensions.get_extension_for_class(x509.KeyUsage).value
+        if not (ku.digital_signature or ku.content_commitment):
+            out["reason"] = "tsa_signer_key_usage"
+            return out
+    except x509.ExtensionNotFound:
+        pass
     if gen_time is not None:
         out["cert_time_valid"] = (
             signer_cert.not_valid_before_utc <= gen_time <= signer_cert.not_valid_after_utc
@@ -496,19 +527,26 @@ def verify_tsr_crypto(tsr_der: bytes, trusted_ca_pems: list[bytes],
     if signed_attrs_elem is not None:
         attrs = _children(signed_attrs_elem)
         found_md: bytes | None = None
+        content_types = []
+        digest_attrs = []
         for attr in attrs:
             ak = _children(attr)
-            if len(ak) >= 2 and ak[0].tag == 0x06 and ak[0].content == _OID_MESSAGE_DIGEST:
-                vals = _children(ak[1])
-                if vals and vals[0].tag == 0x04:
-                    found_md = vals[0].content
-                    break
-        out["message_digest_valid"] = (found_md == expected_tst_digest)
+            if len(ak) != 2 or ak[0].tag != 0x06 or ak[1].tag != 0x31:
+                continue
+            vals = _children(ak[1])
+            if ak[0].content == _OID_MESSAGE_DIGEST:
+                digest_attrs.append(vals)
+            elif ak[0].content == bytes.fromhex("2a864886f70d010903"):
+                content_types.append(vals)
+        if len(digest_attrs) == 1 and len(digest_attrs[0]) == 1 and digest_attrs[0][0].tag == 0x04:
+            found_md = digest_attrs[0][0].content
+        out["message_digest_valid"] = (found_md == expected_tst_digest and len(content_types) == 1
+            and len(content_types[0]) == 1 and content_types[0][0].tag == 0x06 and content_types[0][0].content == _OID_TST_INFO)
         # RFC 5652 §5.4: replace IMPLICIT [0] tag (0xA0) with EXPLICIT SET tag (0x31)
         data_to_verify = _tlv(0x31, signed_attrs_elem.content)
     else:
-        out["message_digest_valid"] = True
-        data_to_verify = tst_bytes
+        out["reason"] = "missing_signed_attributes"
+        return out
 
     # Cryptographic signature verification
     pub = signer_cert.public_key()
@@ -562,7 +600,7 @@ def verify_pre_issuance(
     if not isinstance(expected_digest_hex, str):
         raise ValueError("expected_digest_hex must be a hex string")
     exp = expected_digest_hex.lower().strip()
-    if not all(c in "0123456789abcdef" for c in exp) or len(exp) % 2:
+    if not all(c in "0123456789abcdef" for c in exp) or len(exp) != 64:
         raise ValueError("expected_digest_hex is not valid hex")
     t = target_time_iso.strip()
     if t.endswith("Z"):
@@ -582,7 +620,8 @@ def verify_pre_issuance(
     else:
         raise ValueError("tsr_input must be DER bytes or parsed dict")
 
-    digest_ok = (tsr_info.get("message_imprint_hash_hex") or "").lower() == exp
+    digest_ok = ((tsr_info.get("message_imprint_hash_hex") or "").lower() == exp
+                 and tsr_info.get("message_imprint_oid") == "2.16.840.1.101.3.4.2.1")
     status = tsr_info.get("status")
     gen_time = tsr_info.get("gen_time")
     acc = float(tsr_info.get("effective_accuracy_sec") or 0.0)
@@ -620,8 +659,9 @@ def request_tsa(
     digest_sha256: bytes,
     url: str | tuple[str, ...] = DEFAULT_TSA_URLS,
     timeout: int = 20,
+    *, trusted_ca_pems=None, extra_certs_pem=None,
 ) -> bytes:
-    """POST a TimeStampReq DER to an allowlisted HTTPS TSA endpoint (with failover)."""
+    """POST a TimeStampReq; when trust roots supplied, fail over on invalid CMS too."""
     urls = (url,) if isinstance(url, str) else tuple(url)
     tsq = build_tsq(digest_sha256)
     ctx = ssl.create_default_context()
@@ -643,7 +683,10 @@ def request_tsa(
             with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
                 data = resp.read(262_144)
             info = parse_tsr(data)
-            if info["status_ok"] and info["tstinfo_present"]:
+            if (info["status_ok"] and info["tstinfo_present"]
+                    and info["message_imprint_hash_hex"] == digest_sha256.hex()
+                    and info["message_imprint_oid"] == "2.16.840.1.101.3.4.2.1"
+                    and (trusted_ca_pems is None or verify_tsr_crypto(data, trusted_ca_pems, extra_certs_pem).get("crypto_verified"))):
                 return data
             last_err = RuntimeError(f"TSA {endpoint} returned status {info['status']}")
         except Exception as exc:
@@ -659,7 +702,7 @@ NODE_PREFIX = b"ASI6-NODE:"
 EMPTY_PREFIX = b"ASI6-EMPTY"
 
 MERKLE_INPUT_DIRS = ("archive", "signals")
-MERKLE_INPUT_FILES = ("state/EVALUES.json",)
+MERKLE_INPUT_FILES = ("state/EVALUES.json", "state/SCHEDULE.json")
 MERKLE_EXCLUDED_DIRS = ("ledger",)
 MERKLE_EXCLUDED_FILES = ("state/ACK.json",)
 
@@ -692,22 +735,30 @@ def collect_merkle_inputs(repo_root: Path) -> list[tuple[str, bytes]]:
     return items
 
 
+def root_from_manifest(manifest: list[dict]) -> str:
+    paths = [entry["path"] for entry in manifest]
+    if paths != sorted(set(paths)):
+        raise ValueError("invalid manifest paths")
+    level = []
+    for entry in manifest:
+        rel = entry["path"]
+        if rel.startswith("/") or ".." in rel.split("/") or not (
+                rel.startswith(("archive/", "signals/")) or rel in MERKLE_INPUT_FILES):
+            raise ValueError("invalid manifest leaf")
+        digest = bytes.fromhex(entry["sha256"])
+        if len(digest) != 32:
+            raise ValueError("invalid leaf digest")
+        level.append(hashlib.sha256(LEAF_PREFIX + rel.encode("utf-8") + b"\x00" + digest).digest())
+    if not level:
+        return hashlib.sha256(EMPTY_PREFIX).hexdigest()
+    while len(level) > 1:
+        if len(level) % 2:
+            level.append(level[-1])
+        level = [_node_hash(level[i],level[i+1]) for i in range(0,len(level),2)]
+    return level[0].hex()
+
 def compute_data_merkle_root(repo_root: Path) -> dict:
     items = collect_merkle_inputs(repo_root)
-    if not items:
-        return {
-            "data_merkle_root": hashlib.sha256(EMPTY_PREFIX).hexdigest(),
-            "leaf_count": 0,
-            "leaves": [],
-        }
-    level = [_leaf_hash(rel, content) for rel, content in items]
-    leaf_paths = [rel for rel, _ in items]
-    while len(level) > 1:
-        if len(level) % 2 == 1:
-            level.append(level[-1])
-        level = [_node_hash(level[i], level[i + 1]) for i in range(0, len(level), 2)]
-    return {
-        "data_merkle_root": level[0].hex(),
-        "leaf_count": len(leaf_paths),
-        "leaves": leaf_paths,
-    }
+    manifest = [{"path":rel,"sha256":hashlib.sha256(content).hexdigest()} for rel,content in items]
+    return {"data_merkle_root":root_from_manifest(manifest),"leaf_count":len(items),
+            "leaves":[rel for rel,_ in items],"leaf_manifest":manifest}
