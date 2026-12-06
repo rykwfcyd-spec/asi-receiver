@@ -1,0 +1,63 @@
+{
+  "schema": "asi-receiver.discovery.v1",
+  "purpose": "Falsifiable observation of public randomness; no demonstrated retrocausal channel or sender.",
+  "audience": "Future independent verifiers, human or machine; no assumption of access by future intelligence.",
+  "protocols": {
+    "v4": {
+      "path": "PROTOCOL_V4.md",
+      "commit": "18e79ea8865571f332706887fbc720b770e6f1de",
+      "start": "2026-12-03",
+      "days": 417,
+      "anchorUTC": "16:00:00.000Z",
+      "lagDays": 2,
+      "controlLagDays": -2,
+      "field": "localRandomValue",
+      "bits": 512,
+      "verifierCommit": "5ff48b85ca37d4410c2211f254485dcc6b4e56e3"
+    },
+    "v5": {
+      "path": "PROTOCOL_V5.md",
+      "commit": "112fdd1cc719a0405d22e689d47b545cda7df7a8",
+      "start": "2026-12-04",
+      "days": 417,
+      "codecCommit": "2f46b199d758425211aae4e0566988ad958f9382",
+      "selftestCount": 603,
+      "syncHex": "4153495258433031",
+      "wireBits": 512,
+      "encoding": "extended Hamming(8,4), MSB first",
+      "crc": "CRC-64/ECMA-182",
+      "challenge": {
+        "source": "NIST Beacon 2.0",
+        "lagDays": 7,
+        "anchorUTC": "00:00:00.000Z",
+        "field": "localRandomValue",
+        "bits": 112
+      }
+    }
+  },
+  "sources": {
+    "nqsn": "https://quantum-entropy.sg/beacon/2.0/pulse/last",
+    "nist": "https://beacon.nist.gov/beacon/2.0/pulse/time/"
+  },
+  "records": {
+    "observations": "v4/observations/YYYY-MM-DD.json",
+    "comparisons": "v4/comparisons/YYYY-MM-DD.json",
+    "statistics": "v4/stats/YYYY-MM-DD.json",
+    "frames": "v5/frames/YYYY-MM-DD.json",
+    "audit": "audit/daily/YYYY-MM-DD.json"
+  },
+  "invariants": [
+    "No retrospective registration",
+    "No overwrite",
+    "No automatic execution of candidate content",
+    "No change to sources, thresholds, dates or codes",
+    "Independent time and sender identity unverified"
+  ],
+  "operations": {
+    "primary": "Existing ChatGPT 09:30 Asia/Tokyo",
+    "backup": "GitHub workflow, if enabled; 03:17 UTC",
+    "privacy": "private repository unchanged",
+    "portableEntry": "python3 resilience/run.py",
+    "status": "deployment and live acceptance unverified"
+  }
+}
