@@ -25,7 +25,7 @@ Let $\mathcal{F}_t = \sigma(\{P_s(u) : u \le t, s \in \mathcal{S}\})$ be the nat
 - **Null $H_0$:** Conditional on $\mathcal{F}_{t-1}$, each newly issued pulse $X_{s,t} \in \{0,1\}^{B_s}$ is uniform on $\{0,1\}^{B_s}$ and independent across distinct sources $s \in \mathcal{S}$.
 
 ### 2.2 Strictly Causal Update Rules
-1. **Strict Chronological Processing:** Slots are finalized in strictly increasing UTC timestamp order ($t_1 < t_2 < \dots$). No pulse is retroactively inserted out-of-order after later slots are updated.
+1. **Strict Chronological Processing:** For each source and stream, slots are finalized in increasing UTC timestamp order ($t_1 < t_2 < \dots$). No pulse is retroactively inserted out-of-order after later slots are updated.
 2. **Causal Lag Pairing (No Double-Counting):** A lag stream with positive lag $\Delta > 0$ compares $(X_{s,t}, X_{s,t-\Delta})$ **once**, strictly at time $t$ when $X_{s,t}$ is revealed ($X_{s,t-\Delta}$ is $\mathcal{F}_{t-1}$-measurable). Negative lags $-\Delta$ are never included in the e-process (they represent the identical pairs).
 3. **Missing Data Rule:** If a required pulse at $t$ or $t-\Delta$ is absent/unverified, the stream multiplier is identically $1$ ($E^{(j)}_t = E^{(j)}_{t-1}$). Missingness counts are logged alongside checkpoints.
 4. **Exact Martingale Multiplier:** Given a $B$-bit comparison vector with $S$ matching bits (under $H_0$, $S \mid \mathcal{F}_{t-1} \sim \text{Binomial}(B, 1/2)$), maintain a discrete mixture over $\Lambda = \{\pm 2^{-10}, \pm 2^{-8}, \pm 2^{-6}, \pm 2^{-4}, \pm 2^{-2}\}$ with uniform weights $w_\lambda = 1/|\Lambda|$:
@@ -37,7 +37,7 @@ $$E^{(j)}_t = \sum_{\lambda \in \Lambda} w_\lambda \prod_{u \le t} (1+\lambda)^{
 
 $$E_{\text{global}}(t) = \frac{1}{K}\sum_{j=1}^{K} E^{(j)}_t$$
 
-   By linearity of conditional expectation, $E_{\text{global}}(t)$ is an exact $\mathcal{F}_t$-martingale even when multiple streams reuse the same pulse $X_{s,t}$. By Ville's inequality, for any stopping time $\tau$:
+   By linearity of conditional expectation, $E_{\text{global}}(t)$ is an exact $\mathcal{F}_t$-martingale even when multiple streams reuse the same pulse $X_{s,t}$. Subject to predictable selection and non-informative missingness (not empirically established), by Ville's inequality, for any stopping time $\tau$:
 
 $$\mathbb{P}_{H_0}\!\left(\sup_{t \ge 1} E_{\text{global}}(t) \ge 10^6\right) \le 10^{-6}$$
 
@@ -91,7 +91,7 @@ Primitive polynomial: $p(x) = x^8 + x^4 + x^3 + x^2 + 1$ (`0x11D`), generator $\
    - CMS cryptographic signature and CA chain verify (`crypto_verified == True`), AND
    - `T_gen + Delta_acc < T_target` (strictly before target pulse issuance including TSA uncertainty), AND
    - Target beacon pulse verifies cryptographically at the **exact** `target_time_iso` (zero timestamp tolerance) and its first 11 bytes equal `prediction_prefix`.
-4. `KEY_REGISTER` binds `key_id` deterministically via `SHA-256(b"ASI6-KEYID:" + bytes([alg]) + key_bytes)[0:2]` (non-zero). A key transitions to `status = "foresight_verified"` only when all 3 parts assemble without conflict AND a `FORESIGHT_COMMIT` with matching `key_id` reaches `foresight_verified`, and transitions to `status = "owner_authenticated"` upon verifying an Ed25519 Proof-of-Possession signature over `b"ASI6-POP:" + pubkey + commit_digest`.
+4. `KEY_REGISTER` binds `key_id` deterministically via `SHA-256(b"ASI6-KEYID:" + bytes([alg]) + key_bytes)[0:2]` (non-zero). The 16-bit ID is a routing hint, not authentication. Before requesting TSA, the canonical commitment includes the full SHA-256 of the assembled key (domain ASI6-KEY), source frame hash, target coordinates and prediction. A key transitions to `status = "foresight_verified"` only when this full key hash matches a verified pre-issuance commitment, and transitions to `status = "owner_authenticated"` upon verifying an Ed25519 Proof-of-Possession signature over `b"ASI6-POP:" + pubkey + commit_digest`.
 
 ### 4.2 Non-Circular Merkle DAG
 - `data_merkle_root` hashes **strictly immutable data artifacts** (`archive/**`, `signals/**`, `state/EVALUES.json`) using domain-separated SHA-256 Merkle leaves (`SHA-256(b"ASI6-LEAF:" + path_utf8 + b"\x00" + sha256(content))`) and internal nodes (`SHA-256(b"ASI6-NODE:" + left + right)`).
@@ -107,3 +107,6 @@ Primitive polynomial: $p(x) = x^8 + x^4 + x^3 + x^2 + 1$ (`0x11D`), generator $\
 2. **Append-Only Immutability:** Once a slot or signal reaches a terminal state (`VERIFIED`, `EXPIRED_MISSING`, resolved foresight, assembled stream/key), its file is never overwritten.
 3. **Atomic Run Commits:** All newly created artifacts, updated `state/EVALUES.json`, `state/ACK.json`, and `ledger/YYYY-MM-DD/merkle.json` are committed in a single git commit per run.
 4. **Inert Payload Handling:** All decoded payloads are serialized as hex/base64 data only and never executed.
+
+## 6. Operational assurance limits
+The first live run persists its schedule start; no earlier data are registered. A slot outside its registration window is missing, even if the public pulse is accessible. Foresight targets require exact time, full signed evidence and a configured source-key pin; unpinned source matches are provisional. No independently verified sender identity or physical communication channel is established. A TSA root is trusted by configuration; accuracy omitted from a token is not an independently established time bound. DigiCert is not an accepted alternate until its independent trust root is provisioned and tested. CI fixtures are not live acceptance. The aggregate e-value bound is conditional on the stated null and selection assumptions.
