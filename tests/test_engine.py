@@ -428,8 +428,37 @@ class TestEngineStateMachine(unittest.TestCase):
             p.write_text(json.dumps(data))
             self.assertTrue(any("missing signed pulse" in x for x in e.verify()["errors"]))
             wire = codec.encode_frame("RS-512", codec.STREAM_CHUNK, b"\x00\x01\x00\x00\x00\x01X")
+            (root / "signals" / "rejections" / f"nqsn-{d.isoformat()}.json").unlink()
             e.decode_pulse_frames("nqsn", d.isoformat(), wire, "RS-512", datetime(2026,12,11,1,tzinfo=timezone.utc))
             self.assertTrue(any("not derived from archived pulse" in x for x in e.verify()["errors"]))
+
+    def test_scheduled_outage_catches_up_without_backdating(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            def failing_fetch(_):
+                raise TransientFetchError("offline")
+            e = ReceiverEngine(root,nqsn_fetch=failing_fetch,nist_fetch=failing_fetch,
+                process_drand=False,use_tsa=False)
+            e.run_cycle(now=datetime(2026,12,11,12,tzinfo=timezone.utc))
+            self.assertTrue(e.nqsn_expired_path(date(2026,12,7)).exists())
+            self.assertTrue(e.nqsn_expired_path(date(2026,12,9)).exists())
+            self.assertFalse(e.nqsn_expired_path(date(2026,12,10)).exists())
+            self.assertTrue(e.verify()["ok"])
+            e.run_cycle(now=datetime(2026,12,13,12,tzinfo=timezone.utc))
+            self.assertTrue(e.nqsn_expired_path(date(2026,12,11)).exists())
+            self.assertTrue(e.verify()["ok"])
+
+    def test_historical_ledger_manifest_tamper(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            e = ReceiverEngine(root,use_tsa=False,process_nist=False,process_drand=False)
+            e.run_cycle(days=[],now=datetime(2026,12,11,12,tzinfo=timezone.utc))
+            self.assertTrue(e.verify()["ok"])
+            p = next((root/"ledger").rglob("merkle-*.json"))
+            r = json.loads(p.read_text())
+            r["data_merkle_root"] = "00"*32
+            p.write_text(json.dumps(r))
+            self.assertTrue(any("historical ledger manifest root mismatch" in x for x in e.verify()["errors"]))
 
     def test_cli_selftest_and_vectors(self):
         repo_root = Path(__file__).resolve().parents[1]
