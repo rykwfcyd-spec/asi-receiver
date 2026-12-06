@@ -1,0 +1,45 @@
+{
+  "day": "2026-12-03",
+  "observation_commit": "8ae34524d9b615cfd205a04729ee89d593c3c0e3",
+  "observation_commit_created_at": "2026-12-04T00:34:30Z",
+  "target": {
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/707726",
+    "chainIndex": 1,
+    "pulseIndex": 707726,
+    "timeStamp": "2026-12-05T16:00:00.000Z",
+    "statusCode": 0,
+    "localRandomValue": "a641a4dbc0af4acabffee1add480b65ef2942baef7dc0423b5c142330440d1b967526553d2795636849f1739c3bc44e6c0a54c037b1fa3724aab012f55fd9ae9"
+  },
+  "target_precommitment_matches": true,
+  "control": {
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/701973",
+    "chainIndex": 1,
+    "pulseIndex": 701973,
+    "timeStamp": "2026-12-01T16:00:00.000Z",
+    "statusCode": 0,
+    "localRandomValue": "89a30fbf40e78204a4d5d05f7c132539a9c7e85dc35b97b4019edce6152b96bd0951317891d616f2cea2982a0567cd511224782487ec039b85d5fae684eee8fb"
+  },
+  "control_predecessor": {
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/701972",
+    "chainIndex": 1,
+    "pulseIndex": 701972,
+    "timeStamp": "2026-12-01T15:59:00.000Z",
+    "statusCode": 0,
+    "precommitmentValue": "e5ca940ca193192250c91542c3816258b5093f2b38100d52fa307ea3a439870d9f965598eeedf905f9967b8d37764a8728a17cdc3dcc2d582c62c0d2e4721fbf"
+  },
+  "control_precommitment_matches": true,
+  "comparison": {
+    "n": 512,
+    "s": 250,
+    "exact": false
+  },
+  "control_comparison": {
+    "n": 512,
+    "s": 247,
+    "exact": false
+  },
+  "method": "Python XOR popcount; fixed JS not executed",
+  "signature_verified": false,
+  "independent_timestamp_verified": false,
+  "status": "provisional"
+}
