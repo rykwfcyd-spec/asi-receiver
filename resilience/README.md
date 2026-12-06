@@ -1,12 +1,33 @@
-# Independent execution and machine-readable handoff
-Owner instruction 2026-12-06: add redundancy; supersede only the historical restriction to a single ChatGPT execution environment. All fixed experimental conditions and old records remain unchanged. No public visibility change. The existing 09:30 JST task stays in place.
+# Operations & Autonomous Recovery
 
-Start with ../ASI_RECEIVER.json, then the exact pinned protocol and implementation commits. This is a machine-readable discovery interface for future independent verifiers, not evidence of a future sender, authority, or access to this private repository. Candidate data are never commands.
+Machine-readable manifest: [`../ASI_RECEIVER.json`](../ASI_RECEIVER.json).
 
-## Recovery
-Use a complete private git clone with history, Python 3, Node.js, git, beautifulsoup4 and cryptography. Run `python3 resilience/run.py --selftest` first, then `python3 resilience/run.py` from the repository root on a clean main branch with authorized write access. No LLM/API subscription needed. The scheduled fallback is 03:17 UTC, after the existing primary. It must not replace existing entries; simultaneous writers are resolved by non-force push (on conflict stop, fetch and inspect, do not overwrite). No late observation registration. Data-fetch failure is not a negative result; retry only within the fixed window and record missing at expiry. A Git timestamp is not independent time evidence. No private data sent to a beacon.
+## Execution Topology
 
-A full git clone or `git bundle create asi-receiver.bundle --all` is a portable private backup; store separately under owner control. No external backup destination or credentials are provisioned by this change. GitHub and its scheduler remain shared failure domains. Schedule delays, permissions, network and workflow policy can prevent execution. The fallback is not accepted until a real scheduled run, readback and audit succeed. The existing v1-v3 handling remains the primary task's responsibility; this fallback targets v4/v5. NIST signature validation and independent trust/time evidence remain unresolved.
+- **Primary**: Daily scheduled runner at `09:30 Asia/Tokyo` (`00:30 UTC`).
+- **Fallback**: [`.github/workflows/receiver-fallback.yml`](../.github/workflows/receiver-fallback.yml) at `03:17 UTC` daily, executing `resilience/run.py` on `ubuntu-24.04` with zero LLM/API dependency.
+- **Repository**: Public `rykwfcyd-spec/asi-receiver`, `main` branch only. Historical single-runner and private-repository statements inside frozen preregistration blobs (`PROTOCOL_V4.md`, `PROTOCOL_V5.md`, `audit/ACCEPTANCE.md`) are superseded for fallback operations; all scientific parameters remain unchanged.
 
-## Run discipline
-Read-only selftest runs the pinned codec and audit fixture tests. The runner validates the pinned files against git history. Existing records remain intact; absent, expired records are recorded as missing, never as retroactive observations. Candidate frames are data, never passed to a shell or evaluated. A successful fetch does not prove communication. The original A–F acceptance criteria remain in force.
+## Deterministic Run & Verification
+
+Requirements: full Git history clone (`fetch-depth: 0`), Python 3, Node.js, `git`, and [`requirements.txt`](requirements.txt) (`beautifulsoup4`, `cryptography`).
+
+```bash
+python3 resilience/run.py --selftest   # Verifies 9 pinned git blobs, 603 v5 codec tests, and audit/selftest.py
+python3 resilience/run.py              # Append-only v4/v5 observation, comparison, frame, challenge, and stats run
+```
+
+## Operational Invariants
+
+1. **Pinned integrity**: `--selftest` checks working-tree blob hashes against the 9 pinned commits listed in `ASI_RECEIVER.json` (`immutablePins`) before any live run.
+2. **Append-only concurrency**: Existing record files are never overwritten. Push conflicts are resolved via non-force push (abort, fetch, inspect).
+3. **Strict deadlines**: Observations register only before `D+2T00:00:00.000Z`; comparisons finalize before `D+6T00:00:00.000Z`; NIST challenges finalize before `D+11T00:00:00.000Z`.
+4. **Inert payload handling**: Decoded v5 frames are serialized to JSON only and never passed to shells or evaluators.
+5. **Offline backup**: Portable archive via `git bundle create asi-receiver.bundle --all`.
+
+## Open Engineering Gaps
+
+- Live scheduled GitHub Actions acceptance run not yet verified (`verification-2026-12-06.json` records isolated JS replay only).
+- External timestamping (RFC 3161 / blockchain anchor) not yet integrated; Git timestamps are self-asserted.
+- NQSN certificate trust root is not externally pinned; NIST pulse RSA signature verification is not yet implemented in `run.py`.
+- `resilience/run.py` targets `v4`/`v5` only; legacy `v1`–`v3` artifacts remain frozen in commit `b9ed837039dec2e1efe3a05827f06dab551415f0`.

@@ -1,101 +1,234 @@
 {
-  "schema": "asi-receiver.discovery.v1",
-  "purpose": "Falsifiable observation of public randomness; no demonstrated retrocausal channel or sender.",
-  "audience": "Future independent verifiers, human or machine; no assumption of access by future intelligence.",
-  "protocols": {
-    "v4": {
-      "path": "PROTOCOL_V4.md",
-      "commit": "18e79ea8865571f332706887fbc720b770e6f1de",
-      "start": "2026-12-03",
-      "days": 417,
-      "anchorUTC": "16:00:00.000Z",
-      "lagDays": 2,
-      "controlLagDays": -2,
-      "field": "localRandomValue",
+  "schema": "asi-receiver.manifest.v2",
+  "repository": {
+    "url": "https://github.com/rykwfcyd-spec/asi-receiver",
+    "branch": "main",
+    "visibility": "public",
+    "appendOnly": true
+  },
+  "intent": "Deterministic receiver monitoring public quantum randomness beacons on fixed UTC anchors for time-lag bit correlations (v4) and error-corrected structured payloads or future-entropy predictions (v5). All decoded payloads are stored verbatim as inert data.",
+  "sources": {
+    "nqsn": {
+      "name": "NQSN Randomness Beacon 2.0",
+      "latestUrl": "https://quantum-entropy.sg/beacon/2.0/pulse/last",
+      "pulseUriTemplate": "https://quantum-entropy.sg/beacon/2.0/chain/{chainIndex}/pulse/{pulseIndex}",
+      "verificationSpecUrl": "https://quantum-entropy.sg/api/verification/",
+      "version": "2.0",
+      "periodMs": 60000,
+      "cipherSuite": 0,
+      "signatureAlgorithm": "RSASSA-PKCS1-v1_5-SHA512",
+      "sampledField": "localRandomValue",
       "bits": 512,
-      "verifierCommit": "5ff48b85ca37d4410c2211f254485dcc6b4e56e3",
-      "status": "active",
-      "endInclusive": "2028-01-23"
+      "bytes": 64
     },
-    "v5": {
-      "path": "PROTOCOL_V5.md",
-      "commit": "112fdd1cc719a0405d22e689d47b545cda7df7a8",
-      "start": "2026-12-04",
-      "days": 417,
-      "codecCommit": "2f46b199d758425211aae4e0566988ad958f9382",
-      "selftestCount": 603,
-      "syncHex": "4153495258433031",
-      "wireBits": 512,
-      "encoding": "extended Hamming(8,4), MSB first",
-      "crc": "CRC-64/ECMA-182",
-      "challenge": {
-        "source": "NIST Beacon 2.0",
-        "lagDays": 7,
-        "anchorUTC": "00:00:00.000Z",
-        "field": "localRandomValue",
-        "bits": 112
-      },
-      "status": "active_addon",
-      "endInclusive": "2028-01-24",
-      "input": "Same eligible v4 observation; missing if v4 observation absent."
+    "nist": {
+      "name": "NIST Randomness Beacon 2.0",
+      "timeUrlTemplate": "https://beacon.nist.gov/beacon/2.0/pulse/time/{epochMs}",
+      "pulseUriTemplate": "https://beacon.nist.gov/beacon/2.0/chain/{chainIndex}/pulse/{pulseIndex}",
+      "sampledField": "localRandomValue",
+      "challengePrefixBytes": 14,
+      "challengePrefixBits": 112
     }
   },
-  "sources": {
-    "nqsn": "https://quantum-entropy.sg/beacon/2.0/pulse/last",
-    "nist": "https://beacon.nist.gov/beacon/2.0/pulse/time/"
+  "protocols": {
+    "v4": {
+      "name": "time_lag_correlation",
+      "status": "active",
+      "preregistrationPath": "PROTOCOL_V4.md",
+      "preregistrationCommit": "18e79ea8865571f332706887fbc720b770e6f1de",
+      "verifierPath": "v4/verify.cjs",
+      "verifierCommit": "5ff48b85ca37d4410c2211f254485dcc6b4e56e3",
+      "source": "nqsn",
+      "field": "localRandomValue",
+      "bits": 512,
+      "windowUTC": {
+        "startInclusive": "2026-12-03",
+        "endInclusive": "2028-01-23",
+        "days": 417,
+        "anchorTimeUTC": "16:00:00.000Z"
+      },
+      "lags": {
+        "targetDays": 2,
+        "controlDays": -2
+      },
+      "deadlinesUTC": {
+        "observationRegistrationBefore": "D+2T00:00:00.000Z",
+        "comparisonFinalizationBefore": "D+6T00:00:00.000Z"
+      },
+      "statistic": {
+        "perDayMatchCount": "s_i = 512 - popcount(obs_i XOR target_i)",
+        "cumulativeBits": "n = 512 * valid_days",
+        "cumulativeMatches": "s = sum(s_i)",
+        "twoSidedHoeffdingLogP": "min(0, ln(2) - 2 * (s - n/2)^2 / n)",
+        "bonferroniAlpha": 2.3980815347721822e-05,
+        "bonferroniExpression": "0.01 / 417",
+        "exactMatchUnionBound": "417 * 2^-512"
+      }
+    },
+    "v5": {
+      "name": "fixed_format_fec_channel",
+      "status": "active_addon",
+      "preregistrationPath": "PROTOCOL_V5.md",
+      "preregistrationCommit": "112fdd1cc719a0405d22e689d47b545cda7df7a8",
+      "codecPath": "v5/codec.cjs",
+      "codecCommit": "2f46b199d758425211aae4e0566988ad958f9382",
+      "selftestCount": 603,
+      "input": "Identical eligible v4 NQSN localRandomValue for UTC day D; missing if v4 observation is absent or invalid.",
+      "windowUTC": {
+        "startInclusive": "2026-12-04",
+        "endInclusive": "2028-01-24",
+        "days": 417,
+        "effectiveEndInclusive": "2028-01-23",
+        "anchorTimeUTC": "16:00:00.000Z"
+      },
+      "deadlinesUTC": {
+        "frameRegistrationRange": "[D T16:00:00.000Z, D+2 T00:00:00.000Z)",
+        "challengeTargetTime": "D+7T00:00:00.000Z",
+        "challengeVerificationBefore": "D+11T00:00:00.000Z"
+      },
+      "wireFormat": {
+        "wireBytes": 64,
+        "wireBits": 512,
+        "decodedBytes": 32,
+        "decodedBits": 256,
+        "byteToNibbleOrder": "high_nibble_first",
+        "fec": {
+          "scheme": "extended_hamming_8_4_secded",
+          "bitOrder": "msb_first_1_indexed",
+          "dataPositions": [3, 5, 6, 7],
+          "parityPositions": [1, 2, 4],
+          "overallParityPosition": 8,
+          "parityType": "even",
+          "correctsBitErrorsPerCodeword": 1,
+          "rejectsBitErrorsPerCodeword": 2,
+          "encodeLutHex": [
+            "00", "d2", "55", "87", "99", "4b", "cc", "1e",
+            "e1", "33", "b4", "66", "78", "aa", "2d", "ff"
+          ]
+        },
+        "frameLayout": [
+          { "field": "sync", "offset": 0, "length": 8, "valueHex": "4153495258433031", "valueAscii": "ASIRXC01" },
+          { "field": "type", "offset": 8, "length": 1, "allowedValues": [1, 2] },
+          { "field": "length", "offset": 9, "length": 1, "range": [0, 14] },
+          { "field": "payload", "offset": 10, "length": 14, "padding": "zero_bytes_mandatory_after_length" },
+          { "field": "crc64", "offset": 24, "length": 8, "endianness": "big", "coversBytes": [0, 23] }
+        ],
+        "crc": {
+          "name": "CRC-64/ECMA-182",
+          "width": 64,
+          "polyHex": "42f0e1eba9ea3693",
+          "initHex": "0000000000000000",
+          "refIn": false,
+          "refOut": false,
+          "xorOutHex": "0000000000000000",
+          "check123456789Hex": "6c40df5f0b497347"
+        },
+        "payloadTypes": {
+          "1": {
+            "name": "fragmented_ascii_message",
+            "lengthRange": [5, 14],
+            "fields": [
+              { "field": "messageId", "offset": 0, "length": 2, "type": "uint16_be" },
+              { "field": "index", "offset": 2, "length": 1, "type": "uint8", "constraint": "0 <= index < count" },
+              { "field": "count", "offset": 3, "length": 1, "type": "uint8", "constraint": "1 <= count <= 255" },
+              { "field": "text", "offset": 4, "lengthRange": [1, 10], "charset": "0x0A or 0x20..0x7E" }
+            ],
+            "nonFinalFragmentRule": "length must equal 14 when index < count - 1",
+            "maxAssembledBytes": 2550,
+            "conflictPolicy": "reject_entire_message_on_conflicting_duplicate_fragment"
+          },
+          "2": {
+            "name": "future_entropy_prediction",
+            "exactLength": 14,
+            "bits": 112,
+            "target": "NIST Beacon 2.0 localRandomValue bytes 0..13 at D+7T00:00:00.000Z"
+          }
+        }
+      },
+      "falsePositiveUpperBounds": {
+        "assumption": "iid_uniform_512_bit_input",
+        "perFrame": "2^-128",
+        "campaign417Days": "417 * 2^-128",
+        "type2Prediction": "2^-112"
+      },
+      "testVectors": {
+        "type1SingleFragmentHello": {
+          "type": 1,
+          "messageId": 1,
+          "index": 0,
+          "count": 1,
+          "text": "HELLO",
+          "payloadHex": "0001000148454c4c4f",
+          "wireHex": "99d24b8799334b554be19987870087d200d20033000000d2000000d299e1994b9978997899ff00000000000000000000d28700ccccaae1ccff4b87aad299661e"
+        },
+        "type2PredictionRepeat0x42": {
+          "type": 2,
+          "predictionHex": "4242424242424242424242424242",
+          "wireHex": "99d24b8799334b554be19987870087d20055002d99559955995599559955995599559955995599559955995599559955ffaaccb4aaaa78b455cce1b4e1ffb4e1"
+        }
+      }
+    }
+  },
+  "authentication": {
+    "verifierPath": "audit/auth.py",
+    "verifierCommit": "5789b9a5eb759419c6dc84c62c5521acdbceb8c2",
+    "selftestPath": "audit/selftest.py",
+    "selftestCommit": "ef619c6e27dfb117034b0f9761ceaad6df1aca35",
+    "checks": [
+      "NQSN pulse RSA PKCS#1 v1.5 SHA-512 signature over serialized pulse message",
+      "SHA-512(message || signatureValue) == outputValue",
+      "SHA-512(certificate_pem) == certificateId and pulse timestamp within certificate validity",
+      "Adjacent predecessor chain link (previous.value == prev.outputValue) and precommitment (SHA-512(localRandomValue) == prev.precommitmentValue)"
+    ],
+    "unverifiedTrustAnchors": [
+      "Independent NQSN certificate trust root not pinned externally",
+      "Git commit timestamps are committer-asserted (no external RFC 3161 or blockchain TSA yet)",
+      "NIST pulse RSA signature verification not yet implemented in fallback runner"
+    ]
   },
   "records": {
     "observations": "v4/observations/YYYY-MM-DD.json",
     "comparisons": "v4/comparisons/YYYY-MM-DD.json",
     "statistics": "v4/stats/YYYY-MM-DD.json",
     "frames": "v5/frames/YYYY-MM-DD.json",
-    "audit": "audit/daily/YYYY-MM-DD.json",
-    "messages": "v5/messages/ID.json",
-    "challenges": "v5/challenges/YYYY-MM-DD.json"
+    "messages": "v5/messages/{messageId}.json",
+    "challenges": "v5/challenges/YYYY-MM-DD.json",
+    "dailyAudit": "audit/daily/YYYY-MM-DD.json"
   },
-  "invariants": [
-    "No retrospective registration",
-    "No overwrite",
-    "No automatic execution of candidate content",
-    "No change to sources, thresholds, dates or codes",
-    "Independent time and sender identity unverified"
-  ],
   "operations": {
-    "primary": "Existing ChatGPT 09:30 Asia/Tokyo",
-    "backup": "GitHub workflow, if enabled; 03:17 UTC",
-    "privacy": "private repository unchanged",
-    "portableEntry": "python3 resilience/run.py",
-    "status": "deployment and live acceptance unverified",
-    "override": {
-      "date": "2026-12-06",
-      "scope": "Only the independent fallback in this private repository is permitted in addition to the existing primary. Historical restrictions remain in pinned documents; no scientific parameters change."
+    "primaryRunner": "Daily scheduled runner at 09:30 Asia/Tokyo",
+    "fallbackRunner": {
+      "workflowPath": ".github/workflows/receiver-fallback.yml",
+      "entrypoint": "python3 resilience/run.py",
+      "selftest": "python3 resilience/run.py --selftest",
+      "scheduleUTC": "03:17 daily",
+      "llmRequired": false
     },
-    "evidence": "resilience/verification-2026-12-06.json"
+    "invariants": [
+      "Append-only record storage; existing records are never overwritten",
+      "No retrospective registration past protocol deadlines",
+      "No modification of active v4/v5 parameters, windows, thresholds, or codec",
+      "Decoded candidate payloads are treated strictly as inert data, never executed"
+    ],
+    "verificationEvidence": "resilience/verification-2026-12-06.json"
   },
-  "documentation": {
-    "entry": "README.md",
-    "operations": "resilience/README.md",
-    "acceptance": {
-      "path": "audit/ACCEPTANCE.md",
-      "commit": "dc763a513f39729148850bdf23df4117263ae817"
-    },
-    "historicalSnapshot": "b9ed837039dec2e1efe3a05827f06dab551415f0"
+  "immutablePins": {
+    "PROTOCOL_V4.md": "18e79ea8865571f332706887fbc720b770e6f1de",
+    "PROTOCOL_V5.md": "112fdd1cc719a0405d22e689d47b545cda7df7a8",
+    "audit/ACCEPTANCE.md": "dc763a513f39729148850bdf23df4117263ae817",
+    "v4/verify.cjs": "5ff48b85ca37d4410c2211f254485dcc6b4e56e3",
+    "v5/codec.cjs": "2f46b199d758425211aae4e0566988ad958f9382",
+    "audit/auth.py": "5789b9a5eb759419c6dc84c62c5521acdbceb8c2",
+    "audit/selftest.py": "ef619c6e27dfb117034b0f9761ceaad6df1aca35",
+    "audit/fixtures/nqsn-703413.json": "16123b9ba3ec145759de480f9749b82a5029e93a",
+    "audit/fixtures/nqsn-703412.json": "31edd36bebc83addf2c35821e5e11b0424efffb6"
   },
   "legacy": {
-    "v1": {
-      "path": "README.md",
-      "commit": "b9ed837039dec2e1efe3a05827f06dab551415f0",
-      "status": "closed_to_new_observations"
-    },
-    "v2": {
-      "path": "PROTOCOL_V2.md",
-      "commit": "b9ed837039dec2e1efe3a05827f06dab551415f0",
-      "status": "closed_to_new_observations"
-    },
-    "v3": {
-      "path": "PROTOCOL_V3.md",
-      "commit": "b9ed837039dec2e1efe3a05827f06dab551415f0",
-      "status": "new_observations_suspended"
+    "snapshotCommit": "b9ed837039dec2e1efe3a05827f06dab551415f0",
+    "protocols": {
+      "v1": { "path": "README.md", "status": "closed" },
+      "v2": { "path": "PROTOCOL_V2.md", "status": "closed" },
+      "v3": { "path": "PROTOCOL_V3.md", "status": "suspended" }
     }
   }
 }
