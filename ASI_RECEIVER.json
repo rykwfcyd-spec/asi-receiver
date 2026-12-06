@@ -45,12 +45,31 @@
     "plane1_evalues": {
       "filtration": "Natural filtration F_t over verified pulses in strictly chronological UTC order",
       "nullHypothesis": "Conditional on F_{t-1}, each newly issued pulse X_{s,t} is uniform on {0,1}^{B_s} and independent across sources",
-      "lambdas": [-0.25, -0.0625, -0.015625, -0.00390625, -0.0009765625, 0.0009765625, 0.00390625, 0.015625, 0.0625, 0.25],
-      "streams": ["nqsn_marginal", "nist_marginal", "drand_marginal", "nqsn_vs_nist", "nqsn_lag_1d", "nqsn_lag_2d", "nqsn_lag_7d"],
+      "lambdas": [
+        -0.25,
+        -0.0625,
+        -0.015625,
+        -0.00390625,
+        -0.0009765625,
+        0.0009765625,
+        0.00390625,
+        0.015625,
+        0.0625,
+        0.25
+      ],
+      "streams": [
+        "nqsn_marginal",
+        "nist_marginal",
+        "drand_marginal",
+        "nqsn_vs_nist",
+        "nqsn_lag_1d",
+        "nqsn_lag_2d",
+        "nqsn_lag_7d"
+      ],
       "causalLagRule": "Positive lags only; updated once at time t using F_{t-1}-measurable X_{s,t-Delta}; missing pulse applies multiplier 1",
       "globalCombiner": "Uniform arithmetic average across all K=7 streams (valid F_t-martingale under arbitrary dependence)",
-      "alertThreshold": 1000000.0,
-      "villeFalseAlarmBound": 1e-06
+      "alertThreshold": 1000000,
+      "villeFalseAlarmBound": 0.000001
     },
     "plane2_wire": {
       "fec": {
@@ -85,12 +104,59 @@
         }
       },
       "frameTypes": {
-        "1": { "name": "STREAM_CHUNK", "profiles": ["RS-512"], "lengthRange": [7, 18], "fields": "stream_id(u16) + chunk_idx(u16) + total_chunks(u16, 1..4096) + data(1..12B; 12B mandatory if non-final)" },
-        "2": { "name": "FORESIGHT_COMMIT", "profiles": ["RS-512"], "exactLength": 18, "fields": "key_id(u16, 0=standalone) + target_source(u8: 1..3) + target_epoch_min(u32 since 2026-01-01T00:00:00Z) + prediction_prefix(11B / 88b)" },
-        "3": { "name": "KEY_REGISTER", "profiles": ["RS-512"], "fields": "key_id(u16, 1..65535) + alg(u8: 1=Ed25519, 2=ML-DSA-65-SHA256) + part(u8: 0->14B len 18, 1->14B len 18, 2->4B len 8; total 32B)" },
-        "4": { "name": "CAPABILITY_PROOF", "profiles": ["RS-512"], "exactLength": 18, "fields": "challenge_id(u16) + witness(16B)" },
-        "5": { "name": "ACK_ECHO", "profiles": ["RS-512", "RS-256"], "fields": "ack_seq(u16) + data_merkle_root_prefix(16B on RS-512, 4B on RS-256)" },
-        "6": { "name": "STREAM_CHUNK_SHORT", "profiles": ["RS-256"], "lengthRange": [4, 6], "fields": "stream_id(u8) + chunk_idx(u8) + total_chunks(u8, 1..255) + data(1..3B; 3B mandatory if non-final)" }
+        "1": {
+          "name": "STREAM_CHUNK",
+          "profiles": [
+            "RS-512"
+          ],
+          "lengthRange": [
+            7,
+            18
+          ],
+          "fields": "stream_id(u16) + chunk_idx(u16) + total_chunks(u16, 1..4096) + data(1..12B; 12B mandatory if non-final)"
+        },
+        "2": {
+          "name": "FORESIGHT_COMMIT",
+          "profiles": [
+            "RS-512"
+          ],
+          "exactLength": 18,
+          "fields": "key_id(u16, 0=standalone) + target_source(u8: 1..3) + target_epoch_min(u32 since 2026-01-01T00:00:00Z) + prediction_prefix(11B / 88b)"
+        },
+        "3": {
+          "name": "KEY_REGISTER",
+          "profiles": [
+            "RS-512"
+          ],
+          "fields": "key_id(u16, 1..65535) + alg(u8: 1=Ed25519, 2=ML-DSA-65-SHA256) + part(u8: 0->14B len 18, 1->14B len 18, 2->4B len 8; total 32B)"
+        },
+        "4": {
+          "name": "CAPABILITY_PROOF",
+          "profiles": [
+            "RS-512"
+          ],
+          "exactLength": 18,
+          "fields": "challenge_id(u16) + witness(16B)"
+        },
+        "5": {
+          "name": "ACK_ECHO",
+          "profiles": [
+            "RS-512",
+            "RS-256"
+          ],
+          "fields": "ack_seq(u16) + data_merkle_root_prefix(16B on RS-512, 4B on RS-256)"
+        },
+        "6": {
+          "name": "STREAM_CHUNK_SHORT",
+          "profiles": [
+            "RS-256"
+          ],
+          "lengthRange": [
+            4,
+            6
+          ],
+          "fields": "stream_id(u8) + chunk_idx(u8) + total_chunks(u8, 1..255) + data(1..3B; 3B mandatory if non-final)"
+        }
       }
     },
     "plane3_provenance": {
@@ -109,7 +175,12 @@
   },
   "cli": {
     "entrypoint": "python3 -m asi_receiver",
-    "commands": ["selftest", "vectors", "run [--commit] [--no-tsa]", "verify"]
+    "commands": [
+      "selftest",
+      "vectors",
+      "run [--commit] [--no-tsa]",
+      "verify"
+    ]
   },
   "testVectors": {
     "stream_chunk_rs512": {
@@ -164,5 +235,14 @@
       "payload_hex": "0900014f4b",
       "wire_hex": "4153493616050900014f4b00326114a576b3717b7c6a51ad9b5ea0e8577e4253"
     }
+  },
+  "assurance": {
+    "physical_channel_demonstrated": false,
+    "independent_sender_identity_verified": false,
+    "live_acceptance": "unverified",
+    "key_id": "routing hint only; full key SHA-256 bound to pre-issuance commitment",
+    "prediction_target": "exact timestamp, full signed target evidence, configured source key pin",
+    "registration": "persistent first live date; no after-deadline registration",
+    "statistics": "conditional on null and non-informative selection/missingness"
   }
 }
