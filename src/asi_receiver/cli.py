@@ -214,7 +214,10 @@ def probe_live(root: Path) -> dict:
     ):
         try:
             res = fetch()
-            result["sources"][name] = {"ok":bool(res.get("verified"))}
+            result["sources"][name] = {"ok":bool(res.get("verified")),
+                "verification": {k:v for k,v in (res.get("verification") or {}).items() if isinstance(v,(bool,int,str)) and k not in ("randomness_hex","signature_hex")},
+                "previous_verification": res.get("previous_verification"),
+                "pair_check": res.get("pair_check"), "certificate_id": res.get("pulse",{}).get("certificateId") }
         except Exception as exc:
             result["sources"][name] = {"ok":False,"reason":type(exc).__name__+": "+str(exc)[:300]}
     try:
