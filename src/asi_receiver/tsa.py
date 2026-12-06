@@ -702,7 +702,7 @@ NODE_PREFIX = b"ASI6-NODE:"
 EMPTY_PREFIX = b"ASI6-EMPTY"
 
 MERKLE_INPUT_DIRS = ("archive", "signals")
-MERKLE_INPUT_FILES = ("state/EVALUES.json",)
+MERKLE_INPUT_FILES = ("state/EVALUES.json", "state/SCHEDULE.json")
 MERKLE_EXCLUDED_DIRS = ("ledger",)
 MERKLE_EXCLUDED_FILES = ("state/ACK.json",)
 
