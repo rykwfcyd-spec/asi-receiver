@@ -735,22 +735,30 @@ def collect_merkle_inputs(repo_root: Path) -> list[tuple[str, bytes]]:
     return items
 
 
+def root_from_manifest(manifest: list[dict]) -> str:
+    paths = [entry["path"] for entry in manifest]
+    if paths != sorted(set(paths)):
+        raise ValueError("invalid manifest paths")
+    level = []
+    for entry in manifest:
+        rel = entry["path"]
+        if rel.startswith("/") or ".." in rel.split("/") or not (
+                rel.startswith(("archive/", "signals/")) or rel in MERKLE_INPUT_FILES):
+            raise ValueError("invalid manifest leaf")
+        digest = bytes.fromhex(entry["sha256"])
+        if len(digest) != 32:
+            raise ValueError("invalid leaf digest")
+        level.append(hashlib.sha256(LEAF_PREFIX + rel.encode("utf-8") + b"\x00" + digest).digest())
+    if not level:
+        return hashlib.sha256(EMPTY_PREFIX).hexdigest()
+    while len(level) > 1:
+        if len(level) % 2:
+            level.append(level[-1])
+        level = [_node_hash(level[i],level[i+1]) for i in range(0,len(level),2)]
+    return level[0].hex()
+
 def compute_data_merkle_root(repo_root: Path) -> dict:
     items = collect_merkle_inputs(repo_root)
-    if not items:
-        return {
-            "data_merkle_root": hashlib.sha256(EMPTY_PREFIX).hexdigest(),
-            "leaf_count": 0,
-            "leaves": [],
-        }
-    level = [_leaf_hash(rel, content) for rel, content in items]
-    leaf_paths = [rel for rel, _ in items]
-    while len(level) > 1:
-        if len(level) % 2 == 1:
-            level.append(level[-1])
-        level = [_node_hash(level[i], level[i + 1]) for i in range(0, len(level), 2)]
-    return {
-        "data_merkle_root": level[0].hex(),
-        "leaf_count": len(leaf_paths),
-        "leaves": leaf_paths,
-    }
+    manifest = [{"path":rel,"sha256":hashlib.sha256(content).hexdigest()} for rel,content in items]
+    return {"data_merkle_root":root_from_manifest(manifest),"leaf_count":len(items),
+            "leaves":[rel for rel,_ in items],"leaf_manifest":manifest}
