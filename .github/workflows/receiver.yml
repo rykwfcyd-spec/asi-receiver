@@ -9,7 +9,7 @@ on:
   pull_request:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: asi-receiver-v6
@@ -17,6 +17,8 @@ concurrency:
 
 jobs:
   receiver:
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -26,6 +28,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           fetch-depth: 0
+          persist-credentials: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
       - name: Install pinned runtime dependencies
         run: python3 -m pip install --user -r requirements.txt
       - name: Unit & E2E test suite
