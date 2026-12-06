@@ -113,11 +113,11 @@ class ReceiverEngine:
         self.now_fn = now_fn or (lambda: datetime.now(timezone.utc))
         self._live_clock = now_fn is None and nqsn_fetch is None and nist_fetch is None
         self.use_tsa = use_tsa
-        self.tsa_requester = tsa_requester or tsa.request_tsa
         self.tsa_cas = tsa_cas if tsa_cas is not None else tsa.load_trusted_tsa_cas(self.root)
         self.tsa_extra_certs = (
             tsa_extra_certs if tsa_extra_certs is not None else tsa.load_extra_tsa_certs(self.root)
         )
+        self.tsa_requester = tsa_requester or (lambda digest: tsa.request_tsa(digest, trusted_ca_pems=self.tsa_cas, extra_certs_pem=self.tsa_extra_certs))
         self.nqsn_fetch = nqsn_fetch or fetch_nqsn_anchor
         self.nqsn_time_fetch = nqsn_time_fetch or fetch_nqsn_time
         self.nist_fetch = nist_fetch or fetch_nist_time
@@ -252,6 +252,7 @@ class ReceiverEngine:
                 "pulse": res["pulse"],
                 "previous": res.get("previous"),
                 "certificate_pem": res.get("certificate_pem"),
+                "previous_certificate_pem": res.get("previous_certificate_pem"),
                 "verification": res.get("verification"),
                 "pair_check": res.get("pair_check"),
                 "fetched_utc": iso_z(now),
@@ -336,6 +337,7 @@ class ReceiverEngine:
                     "pulse": pulse,
                     "previous": res.get("previous"),
                     "certificate_pem": res.get("certificate_pem"),
+                "previous_certificate_pem": res.get("previous_certificate_pem"),
                     "verification": res.get("verification"),
                     "pair_check": res.get("pair_check"),
                     "fetched_utc": iso_z(now),
@@ -665,6 +667,9 @@ class ReceiverEngine:
             return record
         try:
             info = tsa.parse_tsr(der)
+            proof = tsa.verify_pre_issuance(der, record["digest_sha256_hex"], record["target_time_iso"], trusted_ca_pems=self.tsa_cas, extra_certs_pem=self.tsa_extra_certs)
+            if not proof["crypto_verified"] or not proof["digest_match"]:
+                raise ValueError("invalid TSA cryptographic proof")
         except ValueError as exc:
             self._log("error", "tsr_parse_failed",
                       commit_id=record["commit_id"], error=str(exc))
@@ -735,16 +740,6 @@ class ReceiverEngine:
                 except ValueError as exc:
                     self._log("error", "tsr_parse_failed",
                               commit_id=record["commit_id"], error=str(exc))
-
-        # Retry the TSA stamp if it is still missing and we are inside the window.
-        if False:  # Never request a foresight timestamp after target issuance.
-            record = self._stamp_foresight(record, now)
-            der = self._read_tsr_der(record)
-            if der is not None:
-                try:
-                    tsr_info = tsa.parse_tsr(der)
-                except ValueError:
-                    tsr_info = None
 
         # Fetch the target pulse at the EXACT target_time_iso.
         target_source = int(record["target_source"])
@@ -818,12 +813,17 @@ class ReceiverEngine:
         elif self.use_tsa and now < deadline:
             return {"status": "RETRY_PENDING", "commit_id": record["commit_id"]}
 
-        randomness = self._pulse_randomness(source_key, res["pulse"])
+        try:
+            randomness = self._verify_pulse_evidence(source_key, res, record["target_time_iso"])
+        except Exception as exc:
+            self._log("error", "target_evidence_invalid", error=str(exc))
+            return self._write_resolution(record, now, "target_evidence_invalid", reason=str(exc))
         prefix_hex = randomness[:11].hex()
         prediction_match = prefix_hex == record["prediction_prefix_hex"].lower()
 
         if prediction_match and pre is not None and pre.get("verified") is True and pre.get("crypto_verified") is True:
-            status = "foresight_verified"
+            status = ("foresight_verified" if self._source_key_pinned(source_key, res)
+                      else "prediction_matched_unpinned_source")
         elif prediction_match and pre is not None:
             status = "tsr_pre_issuance_failed"
         elif prediction_match:
@@ -920,6 +920,9 @@ class ReceiverEngine:
         if not cpath.exists():
             return False
         commit_rec = self._read_json(cpath)
+        expected = sha256_hex(b"ASI6-KEY:" + bytes([rec["alg"]]) + bytes.fromhex(rec["key_hex"]))
+        if commit_rec.get("key_sha256") != expected or commit_rec.get("key_id") != key_id:
+            return False
         ok = crypto.verify_ed25519_pop(
             bytes.fromhex(rec["key_hex"]),
             commit_rec["digest_sha256_hex"],
@@ -1305,6 +1308,19 @@ class ReceiverEngine:
         return {"committed": True, "commit": head.stdout.strip()}
 
     # ============================================================ verify()
+    def _source_key_pinned(self, source, evidence):
+        if source == "drand":
+            return True  # verify_drand_pulse uses compiled quicknet group key
+        policy = self._p("trust", "roots.json")
+        if not policy.exists():
+            return False
+        cfg = self._read_json(policy)["sources"].get(source, {}).get("certificate", {})
+        pins = cfg.get("trusted_certificate_ids", [])
+        if cfg.get("certificate_id_sha512_of_pem"):
+            pins = list(pins) + [cfg["certificate_id_sha512_of_pem"]]
+        pulse, prev = evidence.get("pulse", {}), evidence.get("previous") or {}
+        return pulse.get("certificateId") in pins and prev.get("certificateId") in pins
+
     def _verify_pulse_evidence(self, source, evidence, expected_time):
         pulse = evidence["pulse"]
         if source == "drand":
@@ -1501,6 +1517,8 @@ class ReceiverEngine:
                         source = {1:"nqsn", 2:"nist", 3:"drand"}[parent["target_source"]]
                         evidence = rec["target"]["evidence"]
                         randomness = self._verify_pulse_evidence(source, evidence, parent["target_time_iso"])
+                        if not self._source_key_pinned(source, evidence):
+                            raise EngineError("foresight target source key is unpinned")
                         if randomness[:11].hex() != parent["prediction_prefix_hex"]:
                             raise EngineError("foresight target prediction mismatch")
                         der = self._read_tsr_der(parent)
@@ -1525,6 +1543,8 @@ class ReceiverEngine:
                     rec["prediction_prefix_hex"], rec.get("key_sha256"), rec.get("frame_sha256"))
                 if digest != rec["digest_sha256_hex"]:
                     raise EngineError(f"{path}: digest drift")
+                if rec.get("status") == "foresight_verified" and (not rec.get("tsr_file") or not (fdir / (rec["commit_id"]+"-resolution.json")).exists()):
+                    raise EngineError("verified commitment missing evidence")
                 if rec.get("tsr_file"):
                     der = self._read_tsr_der(rec)
                     if der is None:
