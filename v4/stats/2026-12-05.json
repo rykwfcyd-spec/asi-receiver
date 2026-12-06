@@ -1,0 +1,16 @@
+{
+  "through_day": "2026-12-03",
+  "valid_comparisons": 1,
+  "n": 512,
+  "s": 250,
+  "p": 1,
+  "logp": 0,
+  "candidate": false,
+  "exact_matches": 0,
+  "control_s": 247,
+  "control_n": 512,
+  "independence_verified": false,
+  "signature_verified": false,
+  "independent_timestamp_verified": false,
+  "method": "Hoeffding formula; fixed JS not executed"
+}
