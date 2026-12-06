@@ -1,36 +1,70 @@
-"""RFC 3161 TSA client/parser and non-circular Merkle ledger for ASI Receiver v6.
+"""RFC 3161 TSA client, full CMS SignedData cryptographic verifier, and non-circular Merkle ledger.
 
-Pure Python: hand-rolled ASN.1 DER encoder for TimeStampReq and a minimal DER
-walker for TimeStampResp/TSTInfo.  No network access happens unless
-``request_tsa`` is called explicitly, and that call validates the destination
-host against an allowlist (default: freetsa.org only).
-
-Merkle ledger (SPEC.md §4): domain-separated SHA-256 over
-``archive/**``, ``signals/**`` and ``state/EVALUES.json`` ONLY.
-``state/ACK.json`` and ``ledger/**`` are EXPLICITLY excluded so the anchored
-ledger can never depend on artifacts derived from it (no circularity).
+Verifies:
+1. RFC 3161 TimeStampReq / TimeStampResp DER structure (SHA-256 OID 2.16.840.1.101.3.4.2.1).
+2. Full CMS SignedData cryptographic signature (RFC 5652 §5.4 signedAttrs SET re-encoding),
+   messageDigest == H(TSTInfo), ExtendedKeyUsage.TIME_STAMPING, certificate validity at genTime,
+   and X.509 certificate chain verification against pinned trusted TSA CA certificates.
+3. RFC 3161 §2.4.2 pre-issuance bound: genTime + accuracy < target_time.
+4. Non-circular domain-separated SHA-256 Merkle root strictly over
+   archive/**, signals/**, and state/EVALUES.json (never state/ACK.json or ledger/**).
 """
 from __future__ import annotations
 
 import hashlib
-import os
 import ssl
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
-# ------------------------------------------------------------------ DER basics
+from cryptography import x509
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
+from cryptography.x509.oid import ExtendedKeyUsageOID
 
-_OID_SHA256 = bytes.fromhex("2a864886f70d03040201")  # 2.16.840.1.101.3.4.2.1
-_OID_SIGNED_DATA = bytes.fromhex("2a864886f70d010702")  # 1.2.840.113549.1.7.2
-_OID_DATA = bytes.fromhex("2a864886f70d010701")  # 1.2.840.113549.1.7.1
-OID_NAMES = {
-    "2a864886f70d03040201": "2.16.840.1.101.3.4.2.1",
-    "2a864886f70d010702": "1.2.840.113549.1.7.2",
-    "2a864886f70d010701": "1.2.840.113549.1.7.1",
+# ------------------------------------------------------------------ DER OIDs
+
+_OID_SHA1 = bytes.fromhex("2b0e03021a")              # 1.3.14.3.2.26
+_OID_SHA256 = bytes.fromhex("608648016503040201")    # 2.16.840.1.101.3.4.2.1
+_OID_SHA384 = bytes.fromhex("608648016503040202")    # 2.16.840.1.101.3.4.2.2
+_OID_SHA512 = bytes.fromhex("608648016503040203")    # 2.16.840.1.101.3.4.2.3
+_OID_SIGNED_DATA = bytes.fromhex("2a864886f70d010702")          # 1.2.840.113549.1.7.2
+_OID_DATA = bytes.fromhex("2a864886f70d010701")                 # 1.2.840.113549.1.7.1
+_OID_TST_INFO = bytes.fromhex("2a864886f70d0109100104")         # 1.2.840.113549.1.9.16.1.4
+_OID_MESSAGE_DIGEST = bytes.fromhex("2a864886f70d010904")       # 1.2.840.113549.1.9.4
+
+_HASH_OIDS = {
+    _OID_SHA1: (hashlib.sha1, hashes.SHA1()),
+    _OID_SHA256: (hashlib.sha256, hashes.SHA256()),
+    _OID_SHA384: (hashlib.sha384, hashes.SHA384()),
+    _OID_SHA512: (hashlib.sha512, hashes.SHA512()),
 }
 
+OID_NAMES = {
+    _OID_SHA1.hex(): "1.3.14.3.2.26",
+    _OID_SHA256.hex(): "2.16.840.1.101.3.4.2.1",
+    _OID_SHA384.hex(): "2.16.840.1.101.3.4.2.2",
+    _OID_SHA512.hex(): "2.16.840.1.101.3.4.2.3",
+    _OID_SIGNED_DATA.hex(): "1.2.840.113549.1.7.2",
+    _OID_DATA.hex(): "1.2.840.113549.1.7.1",
+    _OID_TST_INFO.hex(): "1.2.840.113549.1.9.16.1.4",
+}
+
+TSA_ALLOWED_HOSTS = frozenset({
+    "freetsa.org",
+    "timestamp.digicert.com",
+    "timestamp.sectigo.com",
+})
+
+DEFAULT_TSA_URLS = (
+    "https://freetsa.org/tsr",
+    "https://timestamp.digicert.com",
+)
+
+
+# ------------------------------------------------------------------ DER basics
 
 def _der_len(n: int) -> bytes:
     if n < 0x80:
@@ -64,6 +98,10 @@ def _der_oid(oid_hex: str | bytes) -> bytes:
     return _tlv(0x06, raw_oid)
 
 
+def _der_null() -> bytes:
+    return b"\x05\x00"
+
+
 def _der_octets(data: bytes) -> bytes:
     return _tlv(0x04, data)
 
@@ -76,40 +114,38 @@ def _der_set(*parts: bytes) -> bytes:
     return _tlv(0x31, b"".join(parts))
 
 
-# ------------------------------------------------------------- DER walker
-
 class _Elem:
-    __slots__ = ("tag", "content", "start", "end")
+    __slots__ = ("tag", "content", "start", "end", "raw")
 
-    def __init__(self, tag: int, content: bytes, start: int, end: int):
+    def __init__(self, tag: int, content: bytes, start: int, end: int, raw: bytes):
         self.tag = tag
         self.content = content
         self.start = start
         self.end = end
+        self.raw = raw
 
 
 def _parse_elem(data: bytes, off: int = 0) -> _Elem:
     if off >= len(data):
-        raise ValueError("DER: unexpected end of data")
+        raise ValueError("DER: unexpected end of input")
     tag = data[off]
-    if off + 1 >= len(data):
+    p = off + 1
+    if p >= len(data):
         raise ValueError("DER: truncated length")
-    lb = data[off + 1]
-    p = off + 2
-    if lb & 0x80:
-        nb = lb & 0x7F
-        if nb == 0 or nb > 4 or p + nb > len(data):
-            raise ValueError("DER: bad length encoding")
-        n = int.from_bytes(data[p:p + nb], "big")
-        if data[p] == 0 and nb > 1:
-            raise ValueError("DER: non-minimal length")
-        p += nb
+    first = data[p]
+    p += 1
+    if first < 0x80:
+        length = first
     else:
-        n = lb
-    end = p + n
+        nbytes = first & 0x7F
+        if nbytes == 0 or p + nbytes > len(data):
+            raise ValueError("DER: unsupported indefinite or truncated length")
+        length = int.from_bytes(data[p:p + nbytes], "big")
+        p += nbytes
+    end = p + length
     if end > len(data):
         raise ValueError("DER: content overruns buffer")
-    return _Elem(tag, data[p:end], off, end)
+    return _Elem(tag, data[p:end], off, end, data[off:end])
 
 
 def _children(elem: _Elem) -> list[_Elem]:
@@ -123,6 +159,13 @@ def _children(elem: _Elem) -> list[_Elem]:
     return out
 
 
+def _safe_children(elem: _Elem) -> list[_Elem]:
+    try:
+        return _children(elem)
+    except ValueError:
+        return []
+
+
 # ------------------------------------------------------------ TimeStampReq
 
 def build_tsq(digest_sha256: bytes, nonce: int | None = None) -> bytes:
@@ -131,15 +174,15 @@ def build_tsq(digest_sha256: bytes, nonce: int | None = None) -> bytes:
     if not isinstance(digest_sha256, (bytes, bytearray)) or len(digest_sha256) != 32:
         raise ValueError("digest_sha256 must be 32 bytes")
     msg_imprint = _der_seq(
-        _der_seq(_der_oid("2a864886f70d03040201")),  # AlgorithmIdentifier, params ABSENT
-        _der_octets(bytes(digest_sha256)),           # hashedMessage
+        _der_seq(_der_oid(_OID_SHA256), _der_null()),
+        _der_octets(bytes(digest_sha256)),
     )
     parts = [_der_int(1), msg_imprint]
     if nonce is not None:
         if not isinstance(nonce, int) or nonce < 0:
             raise ValueError("nonce must be a non-negative integer")
         parts.append(_der_int(nonce))
-    parts.append(_der_bool(True))  # certReq
+    parts.append(_der_bool(True))  # certReq = TRUE
     return _der_seq(*parts)
 
 
@@ -153,26 +196,17 @@ def _parse_gentime(s: str) -> datetime:
     if "." in s:
         head, frac = s.split(".", 1)
         s = head
-        # normalize fractional seconds to microseconds
         frac = (frac + "000000")[:6]
     else:
         frac = "000000"
-    if len(s) == 12:  # YYYYMMDDHHMM
+    if len(s) == 12:
         s += "00"
     dt = datetime.strptime(s, "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
     return dt.replace(microsecond=int(frac))
 
 
-def _safe_children(elem: _Elem) -> list:
-    try:
-        return _children(elem)
-    except ValueError:
-        return []
-
-
-def parse_tsr(tsr_der: bytes) -> dict:
-    """Parse a TimeStampResp DER.  Returns dict with status, messageImprint
-    hash, genTime, accuracy fields and effective_accuracy_sec."""
+def _extract_signed_data_and_tst(tsr_der: bytes) -> tuple[int, _Elem | None, bytes | None, _Elem | None]:
+    """Return (pki_status, signed_data_elem, tstinfo_raw_bytes, tstinfo_elem)."""
     resp = _parse_elem(tsr_der)
     if resp.tag != 0x30:
         raise ValueError("DER: TimeStampResp must be a SEQUENCE")
@@ -183,11 +217,43 @@ def parse_tsr(tsr_der: bytes) -> dict:
     if not status_kids or status_kids[0].tag != 0x02:
         raise ValueError("DER: PKIStatus INTEGER missing")
     status = int.from_bytes(status_kids[0].content, "big")
+    if len(kids) < 2:
+        return status, None, None, None
 
+    token = kids[1]  # ContentInfo SEQUENCE
+    tk = _children(token)
+    if len(tk) < 2 or tk[0].tag != 0x06 or tk[0].content != _OID_SIGNED_DATA:
+        return status, None, None, None
+    if tk[1].tag != 0xA0:
+        return status, None, None, None
+    sd_kids = _children(tk[1])
+    if not sd_kids or sd_kids[0].tag != 0x30:
+        return status, None, None, None
+    signed_data = sd_kids[0]
+
+    # SignedData ::= SEQUENCE { version, digestAlgorithms, encapContentInfo, [0] certs, [1] crls, signerInfos }
+    sd_fields = _children(signed_data)
+    if len(sd_fields) < 4:
+        return status, signed_data, None, None
+    encap = sd_fields[2]
+    encap_kids = _children(encap)
+    if len(encap_kids) < 2 or encap_kids[1].tag != 0xA0:
+        return status, signed_data, None, None
+    ec_inner = _children(encap_kids[1])
+    if not ec_inner or ec_inner[0].tag != 0x04:
+        return status, signed_data, None, None
+    tst_bytes = ec_inner[0].content
+    tst_elem = _parse_elem(tst_bytes)
+    return status, signed_data, tst_bytes, tst_elem
+
+
+def parse_tsr(tsr_der: bytes) -> dict:
+    """Parse a TimeStampResp DER into status, messageImprint, genTime, and accuracy."""
+    status, _sd, _tst_bytes, tst = _extract_signed_data_and_tst(tsr_der)
     result = {
         "status": status,
         "status_ok": status in (0, 1),
-        "token_present": len(kids) > 1,
+        "token_present": _sd is not None,
         "tstinfo_present": False,
         "message_imprint_oid": None,
         "message_imprint_hash_hex": None,
@@ -198,48 +264,16 @@ def parse_tsr(tsr_der: bytes) -> dict:
         "accuracy_millis": None,
         "accuracy_micros": None,
         "effective_accuracy_sec": 1.0,
+        "accuracy": {"seconds": 0, "millis": 0, "micros": 0},
         "nonce": None,
     }
-    if len(kids) < 2:
+    if tst is None or tst.tag != 0x30:
         return result
-
-    token = kids[1]  # ContentInfo SEQUENCE (SignedData)
-    # Locate TSTInfo SEQUENCE: version(INTEGER), policy(OID), messageImprint(SEQ), serial(INTEGER), genTime(0x18)
-    def _is_tstinfo(elem: _Elem) -> bool:
-        if elem.tag != 0x30:
-            return False
-        ck = _safe_children(elem)
-        return (
-            len(ck) >= 5
-            and ck[0].tag == 0x02
-            and ck[1].tag == 0x06
-            and ck[2].tag == 0x30
-            and ck[3].tag == 0x02
-            and ck[4].tag == 0x18
-        )
-
-    tst = None
-    stack = [token]
-    while stack and tst is None:
-        cur = stack.pop()
-        if _is_tstinfo(cur):
-            tst = cur
-            break
-        if cur.tag == 0x04:
-            try:
-                inner = _parse_elem(cur.content)
-                stack.append(inner)
-            except ValueError:
-                pass
-        elif cur.tag & 0x20:  # constructed (SEQUENCE, SET, EXPLICIT [n])
-            for kid in reversed(_safe_children(cur)):
-                stack.append(kid)
-    if tst is None:
+    tkids = _children(tst)
+    if len(tkids) < 5 or tkids[0].tag != 0x02 or tkids[1].tag != 0x06 or tkids[4].tag != 0x18:
         return result
 
     result["tstinfo_present"] = True
-    tkids = _children(tst)
-    # version(0), policy(1), messageImprint(2), serialNumber(3), genTime(4), [accuracy(5)], ...
     msg_imprint = tkids[2]
     mi = _children(msg_imprint)
     alg = _children(mi[0])
@@ -278,12 +312,253 @@ def parse_tsr(tsr_der: bytes) -> dict:
     return result
 
 
+# ------------------------------------------------ Full CMS Cryptographic Verify
+
+def load_trusted_tsa_cas(repo_root: Path) -> list[bytes]:
+    """Load all pinned PEM CA certificates from trust/tsa_ca/."""
+    ca_dir = Path(repo_root) / "trust" / "tsa_ca"
+    pems: list[bytes] = []
+    if ca_dir.is_dir():
+        for p in sorted(ca_dir.glob("*.pem")):
+            pems.append(p.read_bytes())
+    return pems
+
+
+def load_extra_tsa_certs(repo_root: Path) -> list[bytes]:
+    """Load optional pinned leaf/intermediate TSA certs (.crt) from trust/tsa_ca/."""
+    ca_dir = Path(repo_root) / "trust" / "tsa_ca"
+    certs: list[bytes] = []
+    if ca_dir.is_dir():
+        for p in sorted(ca_dir.glob("*.crt")):
+            certs.append(p.read_bytes())
+    return certs
+
+
+def _verify_cert_chain(leaf: x509.Certificate, intermediates: list[x509.Certificate],
+                       roots: list[x509.Certificate], at_time: datetime) -> bool:
+    """Verify leaf chains cryptographically to at least one trusted root CA."""
+    if not roots:
+        return False
+    visited: set[bytes] = set()
+    cur = leaf
+    for _ in range(6):
+        if not (cur.not_valid_before_utc <= at_time <= cur.not_valid_after_utc):
+            return False
+        fp = cur.fingerprint(hashes.SHA256())
+        if fp in visited:
+            return False
+        visited.add(fp)
+        for root in roots:
+            if cur.fingerprint(hashes.SHA256()) == root.fingerprint(hashes.SHA256()):
+                return True
+            if cur.issuer == root.subject:
+                try:
+                    cur.verify_directly_issued_by(root)
+                    if root.not_valid_before_utc <= at_time <= root.not_valid_after_utc:
+                        return True
+                except Exception:
+                    pass
+        # Step up via intermediate
+        next_cert = None
+        for cand in intermediates:
+            if cand.subject == cur.issuer and cand.fingerprint(hashes.SHA256()) not in visited:
+                try:
+                    cur.verify_directly_issued_by(cand)
+                    next_cert = cand
+                    break
+                except Exception:
+                    continue
+        if next_cert is None:
+            return False
+        cur = next_cert
+    return False
+
+
+def verify_tsr_crypto(tsr_der: bytes, trusted_ca_pems: list[bytes],
+                      extra_certs_pem: list[bytes] | None = None) -> dict:
+    """Cryptographically verify a RFC 3161 TimeStampResp CMS SignedData token.
+
+    Checks:
+    - CMS SignedData signature over RFC 5652 §5.4 DER SET(signedAttrs)
+    - messageDigest signed attribute == H(TSTInfo)
+    - Signer certificate ExtendedKeyUsage includes id-kp-timeStamping
+    - Signer certificate validity covers TSTInfo.genTime
+    - Signer certificate chains cryptographically to trusted_ca_pems
+    """
+    out = {
+        "crypto_verified": False,
+        "signature_valid": False,
+        "message_digest_valid": False,
+        "eku_time_stamping": False,
+        "cert_time_valid": False,
+        "chain_verified": False,
+        "signer_subject": None,
+        "reason": None,
+    }
+    try:
+        status, sd, tst_bytes, _tst_elem = _extract_signed_data_and_tst(tsr_der)
+        info = parse_tsr(tsr_der)
+    except ValueError as exc:
+        out["reason"] = f"der_error: {exc}"
+        return out
+
+    if status not in (0, 1) or sd is None or tst_bytes is None or not info["tstinfo_present"]:
+        out["reason"] = "missing_signed_data_or_tstinfo"
+        return out
+
+    sd_fields = _children(sd)
+    embedded_certs: list[x509.Certificate] = []
+    signer_infos_elem: _Elem | None = None
+    for f in sd_fields[3:]:
+        if f.tag == 0xA0:  # [0] IMPLICIT CertificateSet
+            for c_elem in _children(f):
+                if c_elem.tag == 0x30:
+                    embedded_certs.append(x509.load_der_x509_certificate(c_elem.raw))
+        elif f.tag == 0x31:  # SignerInfos SET
+            signer_infos_elem = f
+
+    if extra_certs_pem:
+        for pem in extra_certs_pem:
+            embedded_certs.append(x509.load_pem_x509_certificate(pem))
+
+    if signer_infos_elem is None:
+        out["reason"] = "missing_signer_infos"
+        return out
+    sinfos = _children(signer_infos_elem)
+    if not sinfos:
+        out["reason"] = "empty_signer_infos"
+        return out
+
+    # Parse SignerInfo ::= SEQUENCE { version, sid, digestAlgorithm, [0] signedAttrs, signatureAlgorithm, signature }
+    si = _children(sinfos[0])
+    if len(si) < 5:
+        out["reason"] = "malformed_signer_info"
+        return out
+
+    sid_elem = si[1]
+    dig_alg_elem = _children(si[2])[0]
+    if dig_alg_elem.tag != 0x06 or dig_alg_elem.content not in _HASH_OIDS:
+        out["reason"] = "unsupported_digest_algorithm"
+        return out
+    py_hash_fn, crypto_hash_alg = _HASH_OIDS[dig_alg_elem.content]
+
+    idx = 3
+    signed_attrs_elem: _Elem | None = None
+    if idx < len(si) and si[idx].tag == 0xA0:
+        signed_attrs_elem = si[idx]
+        idx += 1
+    if idx + 1 >= len(si):
+        out["reason"] = "missing_signature_fields"
+        return out
+    sig_bytes = si[idx + 1].content
+
+    # Locate signer certificate matching sid (IssuerAndSerialNumber SEQUENCE or [0] SKI)
+    signer_cert: x509.Certificate | None = None
+    if sid_elem.tag == 0x30:
+        sid_parts = _children(sid_elem)
+        if len(sid_parts) == 2 and sid_parts[1].tag == 0x02:
+            target_serial = int.from_bytes(sid_parts[1].content, "big")
+            for c in embedded_certs:
+                if c.serial_number == target_serial:
+                    signer_cert = c
+                    break
+    elif sid_elem.tag == 0x80:
+        target_ski = sid_elem.content
+        for c in embedded_certs:
+            try:
+                ski = c.extensions.get_extension_for_class(x509.SubjectKeyIdentifier).value.digest
+                if ski == target_ski:
+                    signer_cert = c
+                    break
+            except x509.ExtensionNotFound:
+                continue
+
+    if signer_cert is None:
+        out["reason"] = "signer_certificate_not_found"
+        return out
+    out["signer_subject"] = signer_cert.subject.rfc4514_string()
+
+    # Verify EKU includes TIME_STAMPING
+    try:
+        eku = signer_cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
+        out["eku_time_stamping"] = ExtendedKeyUsageOID.TIME_STAMPING in eku
+    except x509.ExtensionNotFound:
+        out["eku_time_stamping"] = False
+
+    gen_time = info["gen_time"]
+    if gen_time is not None:
+        out["cert_time_valid"] = (
+            signer_cert.not_valid_before_utc <= gen_time <= signer_cert.not_valid_after_utc
+        )
+
+    # Verify messageDigest attribute and build data-to-verify per RFC 5652 §5.4
+    expected_tst_digest = py_hash_fn(tst_bytes).digest()
+    if signed_attrs_elem is not None:
+        attrs = _children(signed_attrs_elem)
+        found_md: bytes | None = None
+        for attr in attrs:
+            ak = _children(attr)
+            if len(ak) >= 2 and ak[0].tag == 0x06 and ak[0].content == _OID_MESSAGE_DIGEST:
+                vals = _children(ak[1])
+                if vals and vals[0].tag == 0x04:
+                    found_md = vals[0].content
+                    break
+        out["message_digest_valid"] = (found_md == expected_tst_digest)
+        # RFC 5652 §5.4: replace IMPLICIT [0] tag (0xA0) with EXPLICIT SET tag (0x31)
+        data_to_verify = _tlv(0x31, signed_attrs_elem.content)
+    else:
+        out["message_digest_valid"] = True
+        data_to_verify = tst_bytes
+
+    # Cryptographic signature verification
+    pub = signer_cert.public_key()
+    try:
+        if isinstance(pub, rsa.RSAPublicKey):
+            pub.verify(sig_bytes, data_to_verify, padding.PKCS1v15(), crypto_hash_alg)
+            out["signature_valid"] = True
+        elif isinstance(pub, ec.EllipticCurvePublicKey):
+            pub.verify(sig_bytes, data_to_verify, ec.ECDSA(crypto_hash_alg))
+            out["signature_valid"] = True
+        else:
+            out["reason"] = "unsupported_signer_key_type"
+    except InvalidSignature:
+        out["signature_valid"] = False
+        out["reason"] = "invalid_cms_signature"
+
+    # Certificate chain verification against pinned trusted TSA CA roots
+    roots = [x509.load_pem_x509_certificate(p) for p in trusted_ca_pems]
+    intermediates = [c for c in embedded_certs if c != signer_cert]
+    if gen_time is not None:
+        out["chain_verified"] = _verify_cert_chain(signer_cert, intermediates, roots, gen_time)
+
+    out["crypto_verified"] = bool(
+        out["signature_valid"]
+        and out["message_digest_valid"]
+        and out["eku_time_stamping"]
+        and out["cert_time_valid"]
+        and out["chain_verified"]
+    )
+    if not out["crypto_verified"] and out["reason"] is None:
+        out["reason"] = "crypto_policy_check_failed"
+    return out
+
+
 # ------------------------------------------------------- pre-issuance check
 
-def verify_pre_issuance(tsr_info: dict, expected_digest_hex: str,
-                        target_time_iso: str) -> dict:
-    """Check that the TSA token was issued strictly before the target time even
-    with its accuracy window included (pre-issuance / foresight anchoring)."""
+def verify_pre_issuance(
+    tsr_input: bytes | dict,
+    expected_digest_hex: str,
+    target_time_iso: str,
+    *,
+    trusted_ca_pems: list[bytes] | None = None,
+    extra_certs_pem: list[bytes] | None = None,
+    require_crypto: bool = True,
+) -> dict:
+    """Verify RFC 3161 pre-issuance proof (RFC 3161 §2.4.2 + CMS signature & chain).
+
+    When ``require_crypto=True`` (default), ``tsr_input`` MUST be raw DER bytes
+    and ``trusted_ca_pems`` MUST verify the CMS signature and CA chain.
+    """
     if not isinstance(expected_digest_hex, str):
         raise ValueError("expected_digest_hex must be a hex string")
     exp = expected_digest_hex.lower().strip()
@@ -297,6 +572,16 @@ def verify_pre_issuance(tsr_info: dict, expected_digest_hex: str,
         raise ValueError("target_time_iso must be timezone-aware")
     target = target.astimezone(timezone.utc)
 
+    crypto_res = None
+    if isinstance(tsr_input, (bytes, bytearray)):
+        tsr_info = parse_tsr(bytes(tsr_input))
+        if trusted_ca_pems is not None:
+            crypto_res = verify_tsr_crypto(bytes(tsr_input), trusted_ca_pems, extra_certs_pem)
+    elif isinstance(tsr_input, dict):
+        tsr_info = tsr_input
+    else:
+        raise ValueError("tsr_input must be DER bytes or parsed dict")
+
     digest_ok = (tsr_info.get("message_imprint_hash_hex") or "").lower() == exp
     status = tsr_info.get("status")
     gen_time = tsr_info.get("gen_time")
@@ -306,62 +591,83 @@ def verify_pre_issuance(tsr_info: dict, expected_digest_hex: str,
         if gen_time.tzinfo is None:
             gen_time = gen_time.replace(tzinfo=timezone.utc)
         pre_issuance_ok = gen_time + timedelta(seconds=acc) < target
+
+    crypto_ok = bool(crypto_res and crypto_res.get("crypto_verified"))
+    verified = (
+        status in (0, 1)
+        and digest_ok
+        and pre_issuance_ok
+        and (crypto_ok if require_crypto else True)
+    )
     return {
         "status": status,
         "status_ok": status in (0, 1),
         "digest_match": digest_ok,
         "gen_time": gen_time.isoformat() if gen_time else None,
         "effective_accuracy_sec": acc,
-        "gen_time_plus_acc": (gen_time + timedelta(seconds=acc)).isoformat()
-        if gen_time else None,
+        "gen_time_plus_acc": (gen_time + timedelta(seconds=acc)).isoformat() if gen_time else None,
         "target_time": target.isoformat(),
         "pre_issuance_ok": pre_issuance_ok,
-        "verified": bool(status in (0, 1) and digest_ok and pre_issuance_ok),
+        "crypto_verified": crypto_ok,
+        "crypto_detail": crypto_res,
+        "verified": verified,
     }
 
 
-# ------------------------------------------------------------- network call
+# --------------------------------------------------------------- TSA client
 
-TSA_ALLOWED_HOSTS = ("freetsa.org",)
-
-
-def request_tsa(digest_sha256: bytes, url: str = "https://freetsa.org/tsr",
-                timeout: int = 20) -> bytes:
-    """POST a TimeStampReq to the TSA (application/timestamp-query)."""
-    parsed = urlparse(url)
-    if parsed.scheme != "https":
-        raise ValueError("TSA endpoint must be https")
-    if parsed.hostname not in TSA_ALLOWED_HOSTS:
-        raise ValueError(f"TSA host {parsed.hostname!r} not in allowlist "
-                         f"{TSA_ALLOWED_HOSTS}")
+def request_tsa(
+    digest_sha256: bytes,
+    url: str | tuple[str, ...] = DEFAULT_TSA_URLS,
+    timeout: int = 20,
+) -> bytes:
+    """POST a TimeStampReq DER to an allowlisted HTTPS TSA endpoint (with failover)."""
+    urls = (url,) if isinstance(url, str) else tuple(url)
     tsq = build_tsq(digest_sha256)
-    req = urllib.request.Request(
-        url, data=tsq, method="POST",
-        headers={"Content-Type": "application/timestamp-query",
-                 "User-Agent": "asi-receiver-v6/1.0"})
     ctx = ssl.create_default_context()
-    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-        return resp.read()
+    last_err: Exception | None = None
+    for endpoint in urls:
+        parsed = urlparse(endpoint)
+        if parsed.scheme != "https" or parsed.hostname not in TSA_ALLOWED_HOSTS:
+            raise ValueError(f"TSA URL not allowlisted: {endpoint!r}")
+        req = urllib.request.Request(
+            endpoint,
+            data=tsq,
+            headers={
+                "Content-Type": "application/timestamp-query",
+                "User-Agent": "asi-receiver/6.0",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+                data = resp.read(262_144)
+            info = parse_tsr(data)
+            if info["status_ok"] and info["tstinfo_present"]:
+                return data
+            last_err = RuntimeError(f"TSA {endpoint} returned status {info['status']}")
+        except Exception as exc:
+            last_err = exc
+            continue
+    raise last_err or RuntimeError("all TSA endpoints failed")
 
 
-# ------------------------------------------------------------- Merkle ledger
+# -------------------------------------------------- Non-circular Merkle root
 
 LEAF_PREFIX = b"ASI6-LEAF:"
 NODE_PREFIX = b"ASI6-NODE:"
-EMPTY_PREFIX = b"ASI6-EMPTY:"
+EMPTY_PREFIX = b"ASI6-EMPTY"
 
-# directories under repo_root that are ledger inputs
 MERKLE_INPUT_DIRS = ("archive", "signals")
 MERKLE_INPUT_FILES = ("state/EVALUES.json",)
-# explicitly excluded (anti-circularity)
 MERKLE_EXCLUDED_DIRS = ("ledger",)
 MERKLE_EXCLUDED_FILES = ("state/ACK.json",)
 
 
 def _leaf_hash(rel_path: str, content: bytes) -> bytes:
     return hashlib.sha256(
-        LEAF_PREFIX + rel_path.encode("utf-8") + b"\x00"
-        + hashlib.sha256(content).digest()).digest()
+        LEAF_PREFIX + rel_path.encode("utf-8") + b"\x00" + hashlib.sha256(content).digest()
+    ).digest()
 
 
 def _node_hash(left: bytes, right: bytes) -> bytes:
@@ -369,64 +675,39 @@ def _node_hash(left: bytes, right: bytes) -> bytes:
 
 
 def collect_merkle_inputs(repo_root: Path) -> list[tuple[str, bytes]]:
-    """Deterministic sorted list of (relative_path, content) ledger inputs."""
-    repo_root = Path(repo_root)
-    entries: list[tuple[str, bytes]] = []
-    for d in MERKLE_INPUT_DIRS:
-        base = repo_root / d
-        if not base.is_dir():
-            continue
-        for root, dirs, files in os.walk(base):
-            dirs.sort()
-            for fn in sorted(files):
-                full = Path(root) / fn
-                rel = full.relative_to(repo_root).as_posix()
-                if rel in MERKLE_EXCLUDED_FILES:
-                    continue
-                if any(part in MERKLE_EXCLUDED_DIRS for part in
-                       Path(rel).parts):
-                    continue
-                entries.append((rel, full.read_bytes()))
-    for rel in MERKLE_INPUT_FILES:
-        full = repo_root / rel
-        if full.is_file():
-            entries.append((rel, full.read_bytes()))
-    entries.sort(key=lambda e: e[0])
-    return entries
+    root = Path(repo_root)
+    items: list[tuple[str, bytes]] = []
+    for dname in MERKLE_INPUT_DIRS:
+        d = root / dname
+        if d.is_dir():
+            for p in sorted(d.rglob("*")):
+                if p.is_file():
+                    rel = p.relative_to(root).as_posix()
+                    items.append((rel, p.read_bytes()))
+    for fname in MERKLE_INPUT_FILES:
+        p = root / fname
+        if p.is_file():
+            items.append((fname, p.read_bytes()))
+    items.sort(key=lambda kv: kv[0])
+    return items
 
 
 def compute_data_merkle_root(repo_root: Path) -> dict:
-    """Non-circular data Merkle root over archive/**, signals/**,
-    state/EVALUES.json (state/ACK.json and ledger/** excluded)."""
-    repo_root = Path(repo_root)
-    if not repo_root.is_dir():
-        raise ValueError(f"repo_root {repo_root} is not a directory")
-    entries = collect_merkle_inputs(repo_root)
-    leaves = [(rel, _leaf_hash(rel, content)) for rel, content in entries]
-    if not leaves:
-        root = hashlib.sha256(EMPTY_PREFIX).digest()
+    items = collect_merkle_inputs(repo_root)
+    if not items:
         return {
-            "data_merkle_root": root.hex(),
+            "data_merkle_root": hashlib.sha256(EMPTY_PREFIX).hexdigest(),
             "leaf_count": 0,
             "leaves": [],
-            "inputs": [],
         }
-    level = [(rel, h) for rel, h in leaves]
-    leaf_hexes = [h.hex() for _, h in leaves]
+    level = [_leaf_hash(rel, content) for rel, content in items]
+    leaf_paths = [rel for rel, _ in items]
     while len(level) > 1:
-        nxt = []
-        i = 0
-        while i < len(level):
-            if i + 1 < len(level):
-                nxt.append(_node_hash(level[i][1], level[i + 1][1]))
-                i += 2
-            else:  # RFC 6962-style odd-leaf promotion
-                nxt.append(level[i][1])
-                i += 1
-        level = [(None, h) for h in nxt]
+        if len(level) % 2 == 1:
+            level.append(level[-1])
+        level = [_node_hash(level[i], level[i + 1]) for i in range(0, len(level), 2)]
     return {
-        "data_merkle_root": level[0][1].hex(),
-        "leaf_count": len(leaves),
-        "leaves": leaf_hexes,
-        "inputs": [rel for rel, _ in entries],
+        "data_merkle_root": level[0].hex(),
+        "leaf_count": len(leaf_paths),
+        "leaves": leaf_paths,
     }

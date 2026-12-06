@@ -1,1 +1,2 @@
 cryptography==46.0.4
+py_ecc==8.0.0

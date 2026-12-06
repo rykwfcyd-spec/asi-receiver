@@ -32,13 +32,14 @@ import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import codec, crypto, evalue, tsa
+from . import codec, crypto, evalue, rs, tsa
 from .ingest import (
     TransientFetchError,
     PermanentFetchError,
     fetch_drand_round,
     fetch_nist_time,
     fetch_nqsn_anchor,
+    fetch_nqsn_time,
 )
 
 SCHEMA = "asi-receiver.v6"
@@ -98,20 +99,30 @@ class ReceiverEngine:
         now_fn=None,
         use_tsa: bool = True,
         tsa_requester=None,
+        tsa_cas: list[bytes] | None = None,
+        tsa_extra_certs: list[bytes] | None = None,
         nqsn_fetch=None,
+        nqsn_time_fetch=None,
         nist_fetch=None,
         drand_fetch=None,
         lookback_days: int = 1,
+        process_nist: bool = True,
         process_drand: bool = True,
     ):
         self.root = Path(repo_root)
         self.now_fn = now_fn or (lambda: datetime.now(timezone.utc))
         self.use_tsa = use_tsa
         self.tsa_requester = tsa_requester or tsa.request_tsa
+        self.tsa_cas = tsa_cas if tsa_cas is not None else tsa.load_trusted_tsa_cas(self.root)
+        self.tsa_extra_certs = (
+            tsa_extra_certs if tsa_extra_certs is not None else tsa.load_extra_tsa_certs(self.root)
+        )
         self.nqsn_fetch = nqsn_fetch or fetch_nqsn_anchor
+        self.nqsn_time_fetch = nqsn_time_fetch or fetch_nqsn_time
         self.nist_fetch = nist_fetch or fetch_nist_time
         self.drand_fetch = drand_fetch or fetch_drand_round
         self.lookback_days = max(0, int(lookback_days))
+        self.process_nist = process_nist
         self.process_drand = process_drand
         self._log_lines: list[dict] = []
 
@@ -259,6 +270,80 @@ class ReceiverEngine:
         return {"day": day.isoformat(), "status": "EXPIRED_MISSING",
                 "file": str(epath.relative_to(self.root))}
 
+    # ---------------------------------------------------------- NIST day slot
+    def nist_slot_path(self, day) -> Path:
+        return self._p("archive", "nist", f"{day.isoformat()}.json")
+
+    def nist_expired_path(self, day) -> Path:
+        return self._p("archive", "nist",
+                       f"{day.isoformat()}-EXPIRED_MISSING.json")
+
+    def process_nist_day(self, day, now: datetime) -> dict:
+        """Drive PENDING -> VERIFIED | EXPIRED_MISSING for one NIST 16:00Z anchor."""
+        now = _utc(now)
+        vpath, epath = self.nist_slot_path(day), self.nist_expired_path(day)
+        if vpath.exists():
+            rec = self._read_json(vpath)
+            return {"day": day.isoformat(), "status": rec.get("status"),
+                    "file": str(vpath.relative_to(self.root))}
+        if epath.exists():
+            return {"day": day.isoformat(), "status": "EXPIRED_MISSING",
+                    "file": str(epath.relative_to(self.root))}
+
+        deadline = self.nqsn_hard_deadline(day)
+        target_iso = f"{day.isoformat()}T16:00:00.000Z"
+        fetch_error = None
+        res = None
+        try:
+            res = self.nist_fetch(target_iso)
+        except (TransientFetchError, PermanentFetchError) as exc:
+            fetch_error = exc
+            self._log("warning" if isinstance(exc, TransientFetchError) else "error",
+                      "nist_fetch_failed", day=day.isoformat(),
+                      error=str(exc), transient=isinstance(exc, TransientFetchError))
+
+        if res is not None and res.get("verified"):
+            pulse = res["pulse"]
+            if _parse_iso(pulse["timeStamp"]) != _parse_iso(target_iso):
+                res = None
+            else:
+                rec = {
+                    "schema": f"{SCHEMA}/archive",
+                    "source": "nist",
+                    "status": "VERIFIED",
+                    "day": day.isoformat(),
+                    "anchor_timeStamp": target_iso,
+                    "pulse": pulse,
+                    "previous": res.get("previous"),
+                    "certificate_pem": res.get("certificate_pem"),
+                    "verification": res.get("verification"),
+                    "pair_check": res.get("pair_check"),
+                    "fetched_utc": iso_z(now),
+                }
+                self._write_new(vpath, rec)
+                return {"day": day.isoformat(), "status": "VERIFIED",
+                        "file": str(vpath.relative_to(self.root))}
+
+        if now < deadline:
+            return {"day": day.isoformat(), "status": "PENDING",
+                    "reason": "fetch_error" if fetch_error else "unverified"}
+
+        rec = {
+            "schema": f"{SCHEMA}/archive",
+            "source": "nist",
+            "status": "EXPIRED_MISSING",
+            "day": day.isoformat(),
+            "anchor_timeStamp": target_iso,
+            "hard_deadline": iso_z(deadline),
+            "reason": ("fetch_error_permanent" if isinstance(fetch_error, PermanentFetchError)
+                       else "fetch_error_transient_after_deadline" if fetch_error
+                       else "unverified_after_deadline"),
+            "expired_utc": iso_z(now),
+        }
+        self._write_new(epath, rec)
+        return {"day": day.isoformat(), "status": "EXPIRED_MISSING",
+                "file": str(epath.relative_to(self.root))}
+
     # -------------------------------------------------------- drand latest
     def drand_path(self, round_num: int) -> Path:
         return self._p("archive", "drand", f"round-{round_num}.json")
@@ -345,7 +430,7 @@ class ReceiverEngine:
         accepted frame record under ``signals/frames/`` (append-only)."""
         try:
             out = codec.decode_frame(profile, wire)
-        except codec.CodecError as exc:
+        except (codec.CodecError, rs.RSDecodeError) as exc:
             self._log("info", "no_frame_in_pulse", source=source,
                       pulse_id=str(pulse_id), reason=str(exc))
             return None
@@ -456,9 +541,12 @@ class ReceiverEngine:
             path = self._p("signals", "keys", f"{key['key_id']:04x}.json")
             if path.exists():
                 continue  # already assembled or promoted (never overwrite)
+            derived_kid = crypto.derive_key_id(key["alg"], bytes.fromhex(key["key_hex"]))
             rec = {
                 "schema": f"{SCHEMA}/key",
                 "key_id": key["key_id"],
+                "key_id_binding_valid": (key["key_id"] == derived_kid),
+                "derived_key_id": derived_kid,
                 "alg": key["alg"],
                 "alg_name": key["alg_name"],
                 "key_hex": key["key_hex"],
@@ -626,17 +714,22 @@ class ReceiverEngine:
                 except ValueError:
                     tsr_info = None
 
-        # Fetch the target pulse.
+        # Fetch the target pulse at the EXACT target_time_iso.
         target_source = int(record["target_source"])
         try:
             if target_source == 1:
-                res = self.nqsn_fetch(target.date())
+                res = self.nqsn_time_fetch(record["target_time_iso"])
                 source_key = "nqsn"
             elif target_source == 2:
                 res = self.nist_fetch(record["target_time_iso"])
                 source_key = "nist"
             elif target_source == 3:
                 epoch_sec = int(target.timestamp())
+                if epoch_sec < DRAND_GENESIS or (epoch_sec - DRAND_GENESIS) % DRAND_PERIOD != 0:
+                    return self._write_resolution(
+                        record, now, "invalid_target_time",
+                        reason="target_time not aligned to drand 3s round grid",
+                    )
                 rnd = 1 + (epoch_sec - DRAND_GENESIS) // DRAND_PERIOD
                 res = self.drand_fetch(rnd)
                 source_key = "drand"
@@ -664,20 +757,40 @@ class ReceiverEngine:
                                                 reason="target_unverified_after_window")
             return resolution
 
-        # TSA pre-issuance check (only when a token exists).
+        # Strict exact-timestamp check on the fetched target pulse (NEVER accept a different minute!)
+        if source_key in ("nqsn", "nist"):
+            actual_ts = _parse_iso(res["pulse"]["timeStamp"])
+        else:
+            actual_ts = _parse_iso(crypto.drand_time_for_round(int(res["pulse"]["round"])))
+        if actual_ts != target:
+            self._log("error", "foresight_target_timestamp_mismatch",
+                      commit_id=record["commit_id"],
+                      expected=iso_z(target), actual=iso_z(actual_ts))
+            return self._write_resolution(
+                record, now, "target_timestamp_mismatch",
+                reason=f"fetched pulse time {iso_z(actual_ts)} != target {iso_z(target)}",
+            )
+
+        # Full cryptographic RFC 3161 CMS + CA chain + §2.4.2 pre-issuance check
         pre = None
-        if tsr_info is not None:
+        der = self._read_tsr_der(record) if record.get("tsr_file") else None
+        if der is not None:
             pre = tsa.verify_pre_issuance(
-                tsr_info, record["digest_sha256_hex"], record["target_time_iso"])
+                der,
+                record["digest_sha256_hex"],
+                record["target_time_iso"],
+                trusted_ca_pems=self.tsa_cas,
+                extra_certs_pem=self.tsa_extra_certs,
+                require_crypto=True,
+            )
         elif self.use_tsa and now < deadline:
-            # Token still missing inside the retry window -> keep retrying.
             return {"status": "RETRY_PENDING", "commit_id": record["commit_id"]}
 
         randomness = self._pulse_randomness(source_key, res["pulse"])
         prefix_hex = randomness[:11].hex()
         prediction_match = prefix_hex == record["prediction_prefix_hex"].lower()
 
-        if prediction_match and pre is not None and pre.get("verified") is True:
+        if prediction_match and pre is not None and pre.get("verified") is True and pre.get("crypto_verified") is True:
             status = "foresight_verified"
         elif prediction_match and pre is not None:
             status = "tsr_pre_issuance_failed"
@@ -747,50 +860,122 @@ class ReceiverEngine:
         self._log("info", "key_promoted", key_id=key_id)
         return True
 
-    # ============================================== ledger, ACK, run cycle
-    def _collect_nqsn_observations(self, days: list, now: datetime,
-                                   verified_days: dict) -> list[tuple]:
-        """Marginal + lag observations from verified NQSN anchors."""
-        obs = []
-        archives: dict = {}
-        for day in days:
-            path = self.nqsn_slot_path(day)
-            if path.exists():
-                rec = self._read_json(path)
-                if rec.get("status") == "VERIFIED":
-                    archives[day] = rec
-        for day, rec in archives.items():
-            rnd = self._pulse_randomness("nqsn", rec["pulse"])
-            ts = _parse_iso(rec["anchor_timeStamp"])
-            obs.append((ts, 0, "nqsn_marginal",
-                        evalue.matched_bits_from_bytes(rnd), False))
-            for lag, name in ((1, "nqsn_lag_1d"), (2, "nqsn_lag_2d"),
-                              (7, "nqsn_lag_7d")):
-                prev_day = day - timedelta(days=lag)
-                prev_rec = archives.get(prev_day)
-                if prev_rec is None:
-                    prev_path = self.nqsn_slot_path(prev_day)
-                    if prev_path.exists():
-                        prev_rec = self._read_json(prev_path)
-                if prev_rec and prev_rec.get("status") == "VERIFIED":
-                    prev_rnd = self._pulse_randomness("nqsn", prev_rec["pulse"])
-                    obs.append((ts, 2, name,
-                                evalue.matched_bits_from_hex(
-                                    rnd.hex(), prev_rnd.hex()), False))
-        return obs
+    def verify_key_ownership(self, key_id: int, signature_hex: str, now: datetime | None = None) -> bool:
+        """Verify Ed25519 proof-of-possession over ASI6-POP || pubkey || commit_digest
+        and promote a foresight_verified key to owner_authenticated."""
+        now = _utc(now or self.now_fn())
+        path = self._p("signals", "keys", f"{key_id:04x}.json")
+        if not path.exists():
+            return False
+        rec = self._read_json(path)
+        if rec.get("status") not in ("foresight_verified", "owner_authenticated"):
+            return False
+        if rec.get("alg") != 1:
+            return False
+        res_name = rec.get("resolution_file")
+        if not res_name:
+            return False
+        commit_id = res_name.replace("-resolution.json", "")
+        cpath = self._p("signals", "foresight", f"{commit_id}.json")
+        if not cpath.exists():
+            return False
+        commit_rec = self._read_json(cpath)
+        ok = crypto.verify_ed25519_pop(
+            bytes.fromhex(rec["key_hex"]),
+            commit_rec["digest_sha256_hex"],
+            bytes.fromhex(signature_hex),
+        )
+        if not ok:
+            return False
+        rec["status"] = "owner_authenticated"
+        rec["pop_signature_hex"] = signature_hex.lower()
+        rec["pop_verified_utc"] = iso_z(now)
+        self._write_mutable(path, rec)
+        return True
 
-    def _compare_nist_vs_nqsn(self, nist_pulse: dict, nqsn_randomness: bytes,
-                              ts: datetime) -> tuple | None:
-        """256-bit common-width comparison between a NIST pulse and the NQSN
-        anchor randomness (first 32 bytes of each)."""
-        try:
-            nist_rnd = self._pulse_randomness("nist", nist_pulse)
-        except EngineError:
-            return None
-        return (ts, 1, "nqsn_vs_nist",
-                evalue.matched_bits_from_hex(nist_rnd[:32].hex(),
-                                             nqsn_randomness[:32].hex()),
-                False)
+    # ============================================== ledger, ACK, run cycle
+    def _collect_archive_observations(self) -> list[tuple]:
+        """Deterministically collect ALL Plane-1 observations (including EXPIRED_MISSING)
+        across all 7 streams from archive/ in strict chronological order."""
+        obs: list[tuple] = []
+        nqsn_verified: dict = {}
+        nqsn_missing: set = set()
+        nist_verified: dict = {}
+        nist_missing: set = set()
+
+        ndir = self._p("archive", "nqsn")
+        if ndir.is_dir():
+            for p in sorted(ndir.glob("*.json")):
+                rec = self._read_json(p)
+                day_str = rec.get("day")
+                if not day_str:
+                    continue
+                d = datetime.strptime(day_str, "%Y-%m-%d").date()
+                if rec.get("status") == "VERIFIED":
+                    nqsn_verified[d] = rec
+                elif rec.get("status") == "EXPIRED_MISSING":
+                    nqsn_missing.add(d)
+
+        sdir = self._p("archive", "nist")
+        if sdir.is_dir():
+            for p in sorted(sdir.glob("*.json")):
+                rec = self._read_json(p)
+                day_str = rec.get("day")
+                if not day_str:
+                    continue
+                d = datetime.strptime(day_str, "%Y-%m-%d").date()
+                if rec.get("status") == "VERIFIED":
+                    nist_verified[d] = rec
+                elif rec.get("status") == "EXPIRED_MISSING":
+                    nist_missing.add(d)
+
+        all_days = sorted(set(nqsn_verified) | nqsn_missing | set(nist_verified) | nist_missing)
+        for d in all_days:
+            ts = datetime(d.year, d.month, d.day, 16, tzinfo=timezone.utc)
+            if d in nqsn_verified:
+                rnd = self._pulse_randomness("nqsn", nqsn_verified[d]["pulse"])
+                obs.append((ts, 0, "nqsn_marginal", evalue.matched_bits_from_bytes(rnd), False))
+                for lag, name in ((1, "nqsn_lag_1d"), (2, "nqsn_lag_2d"), (7, "nqsn_lag_7d")):
+                    prev_d = d - timedelta(days=lag)
+                    if prev_d in nqsn_verified:
+                        prev_rnd = self._pulse_randomness("nqsn", nqsn_verified[prev_d]["pulse"])
+                        obs.append((ts, 2, name, evalue.matched_bits_from_hex(rnd.hex(), prev_rnd.hex()), False))
+                    elif prev_d in nqsn_missing:
+                        obs.append((ts, 2, name, None, True))
+            elif d in nqsn_missing:
+                obs.append((ts, 0, "nqsn_marginal", None, True))
+                for lag, name in ((1, "nqsn_lag_1d"), (2, "nqsn_lag_2d"), (7, "nqsn_lag_7d")):
+                    prev_d = d - timedelta(days=lag)
+                    if prev_d in nqsn_verified or prev_d in nqsn_missing:
+                        obs.append((ts, 2, name, None, True))
+
+            if d in nist_verified:
+                nrnd = self._pulse_randomness("nist", nist_verified[d]["pulse"])
+                obs.append((ts, 0, "nist_marginal", evalue.matched_bits_from_bytes(nrnd), False))
+            elif d in nist_missing:
+                obs.append((ts, 0, "nist_marginal", None, True))
+
+            if d in nqsn_verified and d in nist_verified:
+                q_rnd = self._pulse_randomness("nqsn", nqsn_verified[d]["pulse"])
+                n_rnd = self._pulse_randomness("nist", nist_verified[d]["pulse"])
+                obs.append((ts, 1, "nqsn_vs_nist", evalue.matched_bits_from_hex(q_rnd.hex(), n_rnd.hex()), False))
+            elif (d in nqsn_missing and (d in nist_verified or d in nist_missing)) or (
+                d in nist_missing and d in nqsn_verified
+            ):
+                obs.append((ts, 1, "nqsn_vs_nist", None, True))
+
+        ddir = self._p("archive", "drand")
+        if ddir.is_dir():
+            for p in sorted(ddir.glob("round-*.json")):
+                rec = self._read_json(p)
+                if rec.get("status") != "VERIFIED":
+                    continue
+                pulse = rec["pulse"]
+                dts = _parse_iso(pulse.get("time") or crypto.drand_time_for_round(int(pulse["round"])))
+                drnd = self._pulse_randomness("drand", pulse)
+                obs.append((dts, 0, "drand_marginal", evalue.matched_bits_from_bytes(drnd), False))
+
+        return obs
 
     def run_cycle(self, days: list | None = None, now: datetime | None = None,
                   commit: bool = False) -> dict:
@@ -804,12 +989,14 @@ class ReceiverEngine:
         observations: list[tuple] = []
         new_frame_hashes: list[str] = []
 
-        # --- 1. NQSN day slots (chronological) ---------------------------
+        # --- 1. NQSN & NIST day slots (chronological) --------------------
         today = now.date()
         if days is None:
             days = [today - timedelta(days=i)
                     for i in range(self.lookback_days, -1, -1)]
         nqsn_random_by_day: dict = {}
+        nist_random_by_day: dict = {}
+        report["nist_slots"] = []
         for day in days:
             slot = self.process_nqsn_day(day, now)
             report["nqsn_slots"].append(
@@ -818,6 +1005,14 @@ class ReceiverEngine:
                 rec = self._read_json(self.nqsn_slot_path(day))
                 nqsn_random_by_day[day] = self._pulse_randomness("nqsn",
                                                                  rec["pulse"])
+            if self.process_nist:
+                nslot = self.process_nist_day(day, now)
+                report["nist_slots"].append(
+                    {k: v for k, v in nslot.items() if k != "pulse"})
+                if nslot["status"] == "VERIFIED":
+                    nrec = self._read_json(self.nist_slot_path(day))
+                    nist_random_by_day[day] = self._pulse_randomness("nist",
+                                                                     nrec["pulse"])
 
         # --- 2. drand latest ---------------------------------------------
         drand_pulse = None
@@ -830,16 +1025,24 @@ class ReceiverEngine:
 
         # --- 3. Plane 2: decode frames from verified pulses --------------
         for day in days:
-            if day not in nqsn_random_by_day:
-                continue
-            wire = nqsn_random_by_day[day]
-            rec = self.decode_pulse_frames("nqsn", day.isoformat(), wire,
-                                           "RS-512", now)
-            if rec:
-                new_frame_hashes.append(rec["frame_sha256"])
-                report["frames"].append({"source": "nqsn",
-                                         "pulse_id": day.isoformat(),
-                                         "type_name": rec["type_name"]})
+            if day in nqsn_random_by_day:
+                wire = nqsn_random_by_day[day]
+                rec = self.decode_pulse_frames("nqsn", day.isoformat(), wire,
+                                               "RS-512", now)
+                if rec:
+                    new_frame_hashes.append(rec["frame_sha256"])
+                    report["frames"].append({"source": "nqsn",
+                                             "pulse_id": day.isoformat(),
+                                             "type_name": rec["type_name"]})
+            if day in nist_random_by_day:
+                nwire = nist_random_by_day[day]
+                nrec = self.decode_pulse_frames("nist", day.isoformat(), nwire,
+                                                "RS-512", now)
+                if nrec:
+                    new_frame_hashes.append(nrec["frame_sha256"])
+                    report["frames"].append({"source": "nist",
+                                             "pulse_id": day.isoformat(),
+                                             "type_name": nrec["type_name"]})
         if drand_pulse is not None:
             wire = self._pulse_randomness("drand", drand_pulse)
             rec = self.decode_pulse_frames("drand", str(drand_pulse["round"]),
@@ -850,19 +1053,8 @@ class ReceiverEngine:
                                          "pulse_id": str(drand_pulse["round"]),
                                          "type_name": rec["type_name"]})
 
-        # --- 4. Plane 1: marginal + causal lag observations --------------
-        observations.extend(
-            self._collect_nqsn_observations(days, now, nqsn_random_by_day)
-        )
-        if drand_pulse is not None:
-            drand_ts_iso = drand_pulse.get("time") or crypto.drand_time_for_round(
-                int(drand_pulse["round"])
-            )
-            ts = _parse_iso(drand_ts_iso)
-            observations.append(
-                (ts, 0, "drand_marginal",
-                 evalue.matched_bits_from_bytes(
-                     self._pulse_randomness("drand", drand_pulse)), False))
+        # --- 4. Plane 1: all 7 streams from archive (incl. EXPIRED_MISSING)
+        observations.extend(self._collect_archive_observations())
 
         # --- 5. Plane 2 reassembly (before foresight key promotion) ------
         reasm = self.reassemble(now)
@@ -1086,18 +1278,19 @@ class ReceiverEngine:
                     host = NQSN_HOST if source == "nqsn" else "beacon.nist.gov"
                     crypto.message(pulse, host)
                     cert = rec.get("certificate_pem")
-                    if cert and source == "nqsn":
-                        res = crypto.verify_beacon20_pulse(
-                            pulse, cert, host)
+                    if cert:
+                        res = crypto.verify_beacon20_pulse(pulse, cert, host)
                         if not res.get("verified"):
-                            raise EngineError(
-                                f"{path}: NQSN pulse re-verification failed")
+                            raise EngineError(f"{path}: {source} pulse signature re-verification failed")
+                    prev = rec.get("previous")
+                    if prev:
+                        pair = crypto.verify_beacon20_pair(pulse, prev, host)
+                        if not all(pair.values()):
+                            raise EngineError(f"{path}: {source} pair/precommitment re-verification failed")
                 elif source == "drand":
-                    rnd = pulse.get("randomness")
-                    sig = pulse.get("signature")
-                    if not (isinstance(rnd, str) and len(rnd) == 64
-                            and isinstance(sig, str) and len(sig) in (96, 192)):
-                        raise EngineError(f"{path}: drand pulse malformed")
+                    dres = crypto.verify_drand_pulse(pulse, expected_round=rec.get("round"))
+                    if not dres.get("verified"):
+                        raise EngineError(f"{path}: drand BLS12-381 re-verification failed")
                 else:
                     raise EngineError(f"{path}: unknown source {source!r}")
                 count[source if source in count else "nqsn"] += 1
@@ -1121,8 +1314,18 @@ class ReceiverEngine:
             return {"frames": n}
         check("frames", _check_frames)
 
-        # -- streams & keys: reassemble and compare ------------------------
+        # -- streams & keys: FULL reassembly from stored frames ------------
         def _check_streams_keys():
+            chunk_frames: dict[int, list[dict]] = {}
+            key_frames: dict[int, list[dict]] = {}
+            for _p, rec in self._all_frame_records():
+                if rec["frame_type"] in _CHUNK_TYPES:
+                    chunk_frames.setdefault(rec["fields"]["stream_id"], []).append(
+                        self._reconstruct_chunk(rec))
+                elif rec["frame_type"] in _KEY_TYPES:
+                    key_frames.setdefault(rec["fields"]["key_id"], []).append(
+                        self._reconstruct_key(rec))
+
             streams = keys = 0
             sdir = self._p("signals", "streams")
             if sdir.is_dir():
@@ -1130,26 +1333,48 @@ class ReceiverEngine:
                     rec = self._read_json(path)
                     if rec.get("schema") != f"{SCHEMA}/stream":
                         continue
-                    bytes.fromhex(rec["data_hex"])
+                    sid = rec["stream_id"]
+                    rebuilt = codec.assemble_stream(chunk_frames.get(sid, []))
+                    if not rebuilt or not rebuilt["streams"]:
+                        raise EngineError(f"{path}: stream {sid} cannot be reassembled from frames")
+                    if rebuilt["streams"][0]["data"].hex() != rec["data_hex"]:
+                        raise EngineError(f"{path}: stream {sid} bytes drift from frames")
                     streams += 1
+
             kdir = self._p("signals", "keys")
             if kdir.is_dir():
                 for path in sorted(kdir.glob("*.json")):
                     rec = self._read_json(path)
                     if rec.get("schema") != f"{SCHEMA}/key":
                         continue
-                    if rec.get("status") not in ("assembled",
-                                                 "foresight_verified"):
-                        raise EngineError(f"{path}: invalid key status "
-                                          f"{rec.get('status')!r}")
-                    kb = bytes.fromhex(rec["key_hex"])
-                    if len(kb) != 32:
-                        raise EngineError(f"{path}: key must be 32 bytes")
+                    if rec.get("status") not in ("assembled", "foresight_verified", "owner_authenticated"):
+                        raise EngineError(f"{path}: invalid key status {rec.get('status')!r}")
+                    kid = rec["key_id"]
+                    rebuilt = codec.assemble_key(key_frames.get(kid, []))
+                    if not rebuilt or rebuilt["key_hex"] != rec["key_hex"]:
+                        raise EngineError(f"{path}: key {kid} cannot be reassembled from frames")
+                    if rec.get("status") in ("foresight_verified", "owner_authenticated"):
+                        res_name = rec.get("resolution_file")
+                        rpath = self._p("signals", "foresight", res_name) if res_name else None
+                        if not rpath or not rpath.exists():
+                            raise EngineError(f"{path}: promoted key lacks resolution file")
+                        rrec = self._read_json(rpath)
+                        if rrec.get("status") != "foresight_verified":
+                            raise EngineError(f"{path}: promoted key resolution not foresight_verified")
+                    if rec.get("status") == "owner_authenticated":
+                        cid = rec["resolution_file"].replace("-resolution.json", "")
+                        crec = self._read_json(self._p("signals", "foresight", f"{cid}.json"))
+                        if not crypto.verify_ed25519_pop(
+                            bytes.fromhex(rec["key_hex"]),
+                            crec["digest_sha256_hex"],
+                            bytes.fromhex(rec["pop_signature_hex"]),
+                        ):
+                            raise EngineError(f"{path}: Ed25519 PoP signature invalid")
                     keys += 1
             return {"streams": streams, "keys": keys}
         check("streams_keys", _check_streams_keys)
 
-        # -- foresight: TSA tokens re-parse, digest re-check --------------
+        # -- foresight: FULL CMS signature + CA chain + §2.4.2 re-verify ---
         def _check_foresight():
             n_tsr = n_res = 0
             fdir = self._p("signals", "foresight")
@@ -1175,25 +1400,48 @@ class ReceiverEngine:
                     der = self._read_tsr_der(rec)
                     if der is None:
                         raise EngineError(f"{path}: tsr_file listed but missing")
-                    info = tsa.parse_tsr(der)
-                    if info.get("message_imprint_hash_hex") != \
-                            rec["digest_sha256_hex"]:
-                        raise EngineError(f"{path}: TSA imprint mismatch")
+                    pre = tsa.verify_pre_issuance(
+                        der,
+                        rec["digest_sha256_hex"],
+                        rec["target_time_iso"],
+                        trusted_ca_pems=self.tsa_cas,
+                        extra_certs_pem=self.tsa_extra_certs,
+                        require_crypto=True,
+                    )
+                    if not pre["crypto_verified"]:
+                        raise EngineError(f"{path}: TSA CMS cryptographic verification failed: {pre['crypto_detail']}")
+                    if rec.get("status") == "foresight_verified" and not pre["verified"]:
+                        raise EngineError(f"{path}: foresight_verified without valid pre-issuance TSA proof")
                     n_tsr += 1
             return {"tokens": n_tsr, "resolutions": n_res}
         check("foresight", _check_foresight)
 
-        # -- e-values ------------------------------------------------------
+        # -- e-values: FULL recomputation from archive/ --------------------
         def _check_evalues():
             path = self._p("state", "EVALUES.json")
             if not path.exists():
                 return {"present": False}
-            mon = evalue.GlobalMonitor.from_dict(self._read_json(path))
-            for name, val in mon.stream_e.items():
-                if not (val == val) or val < 0:  # NaN or negative check
-                    raise EngineError(f"stream {name} e-value invalid: {val}")
-            return {"present": True, "streams": len(mon.stream_e),
-                    "global_e": round(mon.global_e, 6)}
+            stored = evalue.GlobalMonitor.from_dict(self._read_json(path))
+            rebuilt = evalue.GlobalMonitor()
+            obs = self._collect_archive_observations()
+            for ts, _prio, name, s, missing in sorted(obs, key=lambda o: (o[0], o[1], o[2])):
+                if missing:
+                    rebuilt.observe(name, ts, s=None, missing=True)
+                else:
+                    rebuilt.observe(name, ts, s=s)
+            for name in evalue.STREAM_NAMES:
+                diff = abs(stored.stream_e[name] - rebuilt.stream_e[name])
+                if diff > 1e-6 * max(1.0, abs(rebuilt.stream_e[name])):
+                    raise EngineError(
+                        f"stream {name} drift: stored={stored.stream_e[name]} rebuilt={rebuilt.stream_e[name]}"
+                    )
+                if stored.streams[name].missing_count != rebuilt.streams[name].missing_count:
+                    raise EngineError(
+                        f"stream {name} missing_count drift: stored={stored.streams[name].missing_count} "
+                        f"rebuilt={rebuilt.streams[name].missing_count}"
+                    )
+            return {"present": True, "streams": len(stored.stream_e),
+                    "global_e": round(stored.global_e, 6), "recomputed_match": True}
         check("evalues", _check_evalues)
 
         # -- non-circular merkle root vs ACK ------------------------------

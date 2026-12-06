@@ -1,6 +1,6 @@
 {
   "schema": "asi-receiver.trust.v6",
-  "updated_utc": "2026-12-06T00:00:00Z",
+  "updated_utc": "2026-12-06T16:00:00Z",
   "sources": {
     "nqsn": {
       "source_id": 1,
@@ -13,8 +13,7 @@
       "certificate": {
         "certificate_id_sha512_of_pem": "a0b3337b34f96a658652076335146d7f265c88d71415898b4f268fdd7fabd6768a270b35f910a75ccbd562040b2c0cd773e6893eca3ea93e604de6d3fd161a1e",
         "certificate_source": "https://quantum-entropy.sg/beacon/2.0/certificate/a0b3337b34f96a658652076335146d7f265c88d71415898b4f268fdd7fabd6768a270b35f910a75ccbd562040b2c0cd773e6893eca3ea93e604de6d3fd161a1e",
-        "fixture_pem": "tests/fixtures/nqsn-703413.json#certificate_pem",
-        "explicitly_trusted": false
+        "fixture_pem": "tests/fixtures/nqsn-703413.json#certificate_pem"
       }
     },
     "nist": {
@@ -24,28 +23,34 @@
       "expected_host": "beacon.nist.gov",
       "period_ms": 60000,
       "output_width_bits": 512,
-      "signature_scheme": "RSASSA-PKCS1-v1_5-SHA512",
-      "certificate": {
-        "explicitly_trusted": false,
-        "note": "Pin the NIST beacon certificate SHA-512 on first observation; not pre-pinned in this offline build."
-      }
+      "signature_scheme": "RSASSA-PKCS1-v1_5-SHA512"
     },
     "drand-quicknet": {
       "source_id": 3,
-      "name": "drand quicknet (BLS12-381, format-only offline validation)",
+      "name": "drand quicknet (bls-unchained-g1-rfc9380)",
       "endpoint": "https://api.drand.sh/52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971/public/{round|latest}",
       "expected_host": "api.drand.sh",
       "chainHash": "52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971",
+      "publicKeyG2Hex": "83cf0f2896adee7eb8b5f01fcad3912212c437e0073e911fb90022d3e760183c8c4b450b6a0a6c3ac6a5776a2d1064510d1fec758c921cc22b0e17e63aaf4bcb5ed66304de9cf809bd274ca73bab4af5a6e9c76a4bc09e76eae8991ef5ece45a",
+      "dst": "BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_NUL_",
       "genesis": 1692803367,
       "period": 3,
       "output_width_bits": 256,
-      "verification": "format-only offline (round/randomness/signature shape + deterministic time); BLS signature verification requires the pinned group public key"
+      "verification": "Full BLS12-381 G1/G2 pairing + SHA-256(signature) == randomness"
     }
   },
   "tsa": {
-    "url": "https://freetsa.org/tsr",
-    "allowed_hosts": ["freetsa.org"],
-    "hash_algorithm_oid": "2.16.840.1.101.3.4.2.1"
+    "urls": [
+      "https://freetsa.org/tsr",
+      "https://timestamp.digicert.com"
+    ],
+    "allowed_hosts": ["freetsa.org", "timestamp.digicert.com", "timestamp.sectigo.com"],
+    "pinned_ca_dir": "trust/tsa_ca",
+    "pinned_cas": [
+      "trust/tsa_ca/freetsa_cacert.pem"
+    ],
+    "hash_algorithm_oid": "2.16.840.1.101.3.4.2.1",
+    "verification": "Full CMS SignedData signature + messageDigest + EKU(timeStamping) + X.509 CA chain + RFC 3161 §2.4.2 genTime + accuracy < target_time"
   },
   "merkle": {
     "leaf_prefix": "ASI6-LEAF:",

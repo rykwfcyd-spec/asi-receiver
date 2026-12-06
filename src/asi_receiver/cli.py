@@ -160,7 +160,7 @@ def run_selftest(repo_root: Path) -> dict:
         assert r1["data_merkle_root"] == r2["data_merkle_root"]
     checks["tsa_and_merkle"] = "ok"
 
-    # 5. Real signed NQSN fixtures (if present & cryptography available)
+    # 5. Real signed NQSN fixtures
     f12 = repo_root / "tests" / "fixtures" / "nqsn-703412.json"
     f13 = repo_root / "tests" / "fixtures" / "nqsn-703413.json"
     if f12.is_file() and f13.is_file():
@@ -172,6 +172,32 @@ def run_selftest(repo_root: Path) -> dict:
         checks["nqsn_signed_fixtures"] = "ok"
     else:
         checks["nqsn_signed_fixtures"] = "skipped (fixtures absent)"
+
+    # 6. Real signed drand quicknet BLS12-381 fixture
+    fdr = repo_root / "tests" / "fixtures" / "drand-quicknet-sample.json"
+    if fdr.is_file():
+        dp = json.loads(fdr.read_text(encoding="utf-8"))
+        dres = crypto.verify_drand_pulse(dp)
+        assert dres["verified"] and dres["bls_signature_valid"] and dres["randomness_matches_signature"]
+        checks["drand_bls12381_fixture"] = "ok"
+    else:
+        checks["drand_bls12381_fixture"] = "skipped (fixture absent)"
+
+    # 7. Real signed FreeTSA RFC 3161 CMS + CA chain fixture
+    ftsr = repo_root / "tests" / "fixtures" / "freetsa-sample.tsr"
+    fmeta = repo_root / "tests" / "fixtures" / "freetsa-sample.json"
+    if ftsr.is_file() and fmeta.is_file():
+        meta = json.loads(fmeta.read_text(encoding="utf-8"))
+        cas = tsa.load_trusted_tsa_cas(repo_root)
+        extra = tsa.load_extra_tsa_certs(repo_root)
+        tres = tsa.verify_pre_issuance(
+            ftsr.read_bytes(), meta["digest_hex"], "2030-01-01T00:00:00Z",
+            trusted_ca_pems=cas, extra_certs_pem=extra, require_crypto=True,
+        )
+        assert tres["verified"] and tres["crypto_verified"]
+        checks["freetsa_cms_fixture"] = "ok"
+    else:
+        checks["freetsa_cms_fixture"] = "skipped (fixture absent)"
 
     return {"ok": True, "checks": checks}
 

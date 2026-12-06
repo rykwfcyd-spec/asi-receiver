@@ -36,7 +36,7 @@ Verified wire test vectors for all 6 frame types are embedded in [`ASI_RECEIVER.
 
 ## CLI & Verification
 
-Zero LLM dependency. Runtime requires Python 3.11+ and `cryptography==46.0.4` ([`requirements.txt`](requirements.txt)).
+Zero LLM dependency. Runtime requires Python 3.11+ with `cryptography==46.0.4` and `py_ecc==8.0.0` ([`requirements.txt`](requirements.txt)).
 
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests -v   # Full unit + E2E test suite

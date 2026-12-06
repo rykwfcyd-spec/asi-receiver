@@ -37,7 +37,8 @@
       "periodSec": 3,
       "field": "randomness",
       "bits": 256,
-      "profile": "RS-256"
+      "profile": "RS-256",
+      "authentication": "Full BLS12-381 G1/G2 pairing against pinned G2 public key + SHA-256(signature) == randomness"
     }
   },
   "planes": {
@@ -93,9 +94,11 @@
       }
     },
     "plane3_provenance": {
-      "foresightTimestamping": "Immediate RFC 3161 TSA (.tsr) upon FORESIGHT_COMMIT decode; verified strictly by genTime + accuracy < target_time (RFC 3161 section 2.4.2; 1.0s fallback if accuracy absent)",
-      "keyPromotionRule": "KEY_REGISTER key_id promotes from assembled to foresight_verified only when all 3 parts assemble without conflict AND a TSA-verified FORESIGHT_COMMIT with matching key_id matches the matured target beacon",
-      "merkleDag": "Non-circular: data_merkle_root hashes strictly archive/**, signals/**, state/EVALUES.json (never state/ACK.json or ledger/**); state/ACK.json references data_merkle_root"
+      "foresightTimestamping": "Immediate RFC 3161 TSA (.tsr, multi-TSA failover) verified by full CMS SignedData signature + messageDigest + EKU(timeStamping) + X.509 CA chain (trust/tsa_ca/) + genTime + accuracy < target_time (RFC 3161 section 2.4.2)",
+      "targetTimestampRule": "Exact minute/round timestamp equality required for NQSN, NIST, and drand target pulses",
+      "keyPromotionRule": "KEY_REGISTER binds key_id = SHA-256('ASI6-KEYID:' || alg || key)[0:2]; promotes assembled -> foresight_verified on TSA-verified FORESIGHT_COMMIT match -> owner_authenticated on Ed25519 PoP signature over ASI6-POP || pubkey || commit_digest",
+      "merkleDag": "Non-circular: data_merkle_root hashes strictly archive/**, signals/**, state/EVALUES.json (never state/ACK.json or ledger/**); state/ACK.json references data_merkle_root",
+      "offlineReplay": "verify command cryptographically re-verifies all archived pulses, re-decodes all frames, reassembles all streams/keys, re-verifies all CMS .tsr tokens, recomputes all 7 e-value streams from archive/, and checks non-circular Merkle root"
     }
   },
   "stateMachine": {

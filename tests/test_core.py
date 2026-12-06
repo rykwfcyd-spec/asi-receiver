@@ -364,29 +364,44 @@ class TestCryptoNQSN(unittest.TestCase):
 
 
 class TestCryptoDRand(unittest.TestCase):
-    def test_valid_pulse(self):
-        rnd = 4_000_000
-        pulse = {
-            "round": rnd,
-            "randomness": "ab" * 32,
-            "signature": "cd" * 96,
-        }
+    def test_live_bls12381_fixture_verifies_and_rejects_tamper(self):
+        pulse = load_fixture("drand-quicknet-sample.json")
         res = crypto.verify_drand_pulse(pulse)
-        self.assertTrue(res["timestamp_ok"])
-        self.assertEqual(res["expected_time"], crypto.drand_time_for_round(rnd))
-        self.assertEqual(res["randomness_hex"], "ab" * 32)
+        self.assertTrue(res["verified"])
+        self.assertTrue(res["bls_signature_valid"])
+        self.assertTrue(res["randomness_matches_signature"])
+        self.assertEqual(res["expected_time"], crypto.drand_time_for_round(pulse["round"]))
+
+        # Tamper randomness -> must fail
+        bad_r = dict(pulse)
+        rb = bytearray.fromhex(bad_r["randomness"])
+        rb[0] ^= 0x01
+        bad_r["randomness"] = rb.hex()
+        self.assertFalse(crypto.verify_drand_pulse(bad_r)["verified"])
+
+        # Tamper BLS signature -> must fail
+        bad_s = dict(pulse)
+        sb = bytearray.fromhex(bad_s["signature"])
+        sb[0] ^= 0x01
+        bad_s["signature"] = sb.hex()
+        bad_s["randomness"] = hashlib.sha256(bytes(sb)).hexdigest()
+        res_bad = crypto.verify_drand_pulse(bad_s)
+        self.assertTrue(res_bad["randomness_matches_signature"])
+        self.assertFalse(res_bad["bls_signature_valid"])
+        self.assertFalse(res_bad["verified"])
 
     def test_expected_round_mismatch(self):
-        pulse = {"round": 10, "randomness": "00" * 32, "signature": "11" * 96}
-        res = crypto.verify_drand_pulse(pulse, expected_round=11)
+        pulse = load_fixture("drand-quicknet-sample.json")
+        res = crypto.verify_drand_pulse(pulse, expected_round=pulse["round"] + 1)
         self.assertFalse(res["expected_round_ok"])
+        self.assertFalse(res["verified"])
 
     def test_missing_fields(self):
         with self.assertRaises(ValueError):
             crypto.verify_drand_pulse({"round": 5, "randomness": "00" * 32})
         with self.assertRaises(ValueError):
             crypto.verify_drand_pulse(
-                {"round": 5, "randomness": "00" * 31, "signature": "11" * 96})
+                {"round": 5, "randomness": "00" * 31, "signature": "11" * 48})
 
 
 # ---------------------------------------------------------------- evalue
@@ -520,6 +535,7 @@ def _synthetic_tsr(digest: bytes, gen_time: str, accuracy=None,
         tsa._der_int(3),
         tsa._der_set(),
         encap,
+        tsa._der_set(),
     )
     token = tsa._der_seq(
         tsa._der_oid(tsa._OID_SIGNED_DATA),
@@ -532,9 +548,9 @@ class TestTSA(unittest.TestCase):
     def test_build_tsq_structure(self):
         tsq = tsa.build_tsq(b"\x11" * 32, nonce=7)
         self.assertEqual(tsq[0], 0x30)
-        # version 1 INTEGER + SHA-256 OID + certReq TRUE must all appear
+        # version 1 INTEGER + SHA-256 OID (2.16.840.1.101.3.4.2.1 = 608648016503040201) + certReq TRUE
         self.assertIn(b"\x02\x01\x01", tsq[:20])
-        self.assertIn(bytes.fromhex("2a864886f70d03040201"), tsq)
+        self.assertIn(bytes.fromhex("608648016503040201"), tsq)
         self.assertIn(b"\x01\x01\xff", tsq)
         # nonce present as INTEGER 7
         self.assertIn(b"\x02\x01\x07", tsq)
@@ -582,23 +598,28 @@ class TestTSA(unittest.TestCase):
         tsr = _synthetic_tsr(digest, gen, accuracy=[tsa._der_int(10)])
         res = tsa.parse_tsr(tsr)
         exp = digest.hex()
-        # genTime + 10s < target  -> OK
+        # genTime + 10s < target  -> OK (structural mode only; crypto mode MUST reject unsigned!)
         ok = tsa.verify_pre_issuance(
-            res, exp, "2026-01-01T00:00:30+00:00")
+            res, exp, "2026-01-01T00:00:30+00:00", require_crypto=False)
         self.assertTrue(ok["pre_issuance_ok"])
         self.assertTrue(ok["verified"])
+        # Unsigned synthetic TSR MUST FAIL under default require_crypto=True
+        unsigned = tsa.verify_pre_issuance(
+            tsr, exp, "2026-01-01T00:00:30+00:00", trusted_ca_pems=[], require_crypto=True)
+        self.assertFalse(unsigned["crypto_verified"])
+        self.assertFalse(unsigned["verified"])
         # genTime < target <= genTime + acc -> FAIL
         bad = tsa.verify_pre_issuance(
-            res, exp, "2026-01-01T00:00:05+00:00")
+            res, exp, "2026-01-01T00:00:05+00:00", require_crypto=False)
         self.assertFalse(bad["pre_issuance_ok"])
         self.assertFalse(bad["verified"])
         # boundary: target exactly genTime + acc -> FAIL (strict <)
         edge = tsa.verify_pre_issuance(
-            res, exp, "2026-01-01T00:00:10+00:00")
+            res, exp, "2026-01-01T00:00:10+00:00", require_crypto=False)
         self.assertFalse(edge["pre_issuance_ok"])
         # digest mismatch
         mm = tsa.verify_pre_issuance(
-            res, (b"\x55" * 32).hex(), "2026-01-01T00:00:30+00:00")
+            res, (b"\x55" * 32).hex(), "2026-01-01T00:00:30+00:00", require_crypto=False)
         self.assertFalse(mm["verified"])
         self.assertFalse(mm["digest_match"])
 
@@ -607,8 +628,30 @@ class TestTSA(unittest.TestCase):
         tsr = _synthetic_tsr(digest, "20260101000000Z", status=1)
         res = tsa.parse_tsr(tsr)
         ok = tsa.verify_pre_issuance(res, digest.hex(),
-                                     "2026-01-01T00:01:00+00:00")
+                                     "2026-01-01T00:01:00+00:00", require_crypto=False)
         self.assertTrue(ok["verified"])
+
+    def test_real_freetsa_cms_signature_and_chain(self):
+        repo_root = HERE.parent
+        tsr_der = (HERE / "fixtures" / "freetsa-sample.tsr").read_bytes()
+        meta = load_fixture("freetsa-sample.json")
+        cas = tsa.load_trusted_tsa_cas(repo_root)
+        extra = tsa.load_extra_tsa_certs(repo_root)
+        res = tsa.verify_pre_issuance(
+            tsr_der, meta["digest_hex"], "2030-01-01T00:00:00Z",
+            trusted_ca_pems=cas, extra_certs_pem=extra, require_crypto=True,
+        )
+        self.assertTrue(res["verified"])
+        self.assertTrue(res["crypto_verified"])
+        self.assertTrue(res["crypto_detail"]["chain_verified"])
+        self.assertTrue(res["crypto_detail"]["eku_time_stamping"])
+        # Empty trusted CA list -> chain MUST fail
+        untrusted = tsa.verify_pre_issuance(
+            tsr_der, meta["digest_hex"], "2030-01-01T00:00:00Z",
+            trusted_ca_pems=[], extra_certs_pem=extra, require_crypto=True,
+        )
+        self.assertFalse(untrusted["verified"])
+        self.assertFalse(untrusted["crypto_verified"])
 
     def test_merkle_root_non_circular(self):
         with tempfile.TemporaryDirectory() as td:

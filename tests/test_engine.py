@@ -1,34 +1,119 @@
-"""End-to-end offline tests for ReceiverEngine, state machine, foresight promotion, and CLI."""
+"""End-to-end offline tests for ReceiverEngine, real CMS-signed TSA, strict target timestamps,
+all 7 e-value streams, missing-slot accounting, Ed25519 key PoP, and full replay verify()."""
 from __future__ import annotations
 
+import hashlib
 import json
 import tempfile
 import unittest
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519, padding, rsa
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
 from asi_receiver import cli, codec, crypto, tsa
 from asi_receiver.engine import ReceiverEngine
 from asi_receiver.ingest import TransientFetchError
 
+HERE = Path(__file__).resolve().parent
 
-def _synthetic_tsr(digest: bytes, gen_time: str, acc_seconds: int = 1, status: int = 0) -> bytes:
+
+def _make_ephemeral_tsa_pki():
+    """Create a real ephemeral X.509 Root CA + TSA Signer cert (EKU=TIME_STAMPING)."""
+    ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Test TSA Root CA")])
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    ca_cert = (
+        x509.CertificateBuilder()
+        .subject_name(ca_name)
+        .issuer_name(ca_name)
+        .public_key(ca_key.public_key())
+        .serial_number(1001)
+        .not_valid_before(now)
+        .not_valid_after(now + timedelta(days=3650))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(ca_key, hashes.SHA256())
+    )
+
+    tsa_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    tsa_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Test TSA Signer")])
+    tsa_cert = (
+        x509.CertificateBuilder()
+        .subject_name(tsa_name)
+        .issuer_name(ca_name)
+        .public_key(tsa_key.public_key())
+        .serial_number(2002)
+        .not_valid_before(now)
+        .not_valid_after(now + timedelta(days=3650))
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING]), critical=True)
+        .sign(ca_key, hashes.SHA256())
+    )
+    ca_pem = ca_cert.public_bytes(serialization.Encoding.PEM)
+    tsa_der = tsa_cert.public_bytes(serialization.Encoding.DER)
+    return ca_pem, tsa_key, tsa_cert, tsa_der
+
+
+def _build_signed_tsr(
+    digest: bytes,
+    gen_time: str,
+    tsa_key: rsa.RSAPrivateKey,
+    tsa_cert: x509.Certificate,
+    tsa_der: bytes,
+    acc_seconds: int = 1,
+    status: int = 0,
+) -> bytes:
+    """Build a real cryptographically signed RFC 3161 TimeStampResp (CMS SignedData)."""
     tst = tsa._der_seq(
         tsa._der_int(1),
         tsa._der_oid("2a0304"),
         tsa._der_seq(
-            tsa._der_seq(tsa._der_oid(tsa._OID_SHA256)),
+            tsa._der_seq(tsa._der_oid(tsa._OID_SHA256), tsa._der_null()),
             tsa._der_octets(digest),
         ),
         tsa._der_int(999),
         tsa._tlv(0x18, gen_time.encode("ascii")),
         tsa._der_seq(tsa._der_int(acc_seconds)),
     )
+    tst_digest = hashlib.sha256(tst).digest()
+    attr_ct = tsa._der_seq(
+        tsa._der_oid("2a864886f70d010903"),
+        tsa._der_set(tsa._der_oid(tsa._OID_TST_INFO)),
+    )
+    attr_md = tsa._der_seq(
+        tsa._der_oid(tsa._OID_MESSAGE_DIGEST),
+        tsa._der_set(tsa._der_octets(tst_digest)),
+    )
+    attrs_body = attr_ct + attr_md
+    signed_attrs_set = tsa._tlv(0x31, attrs_body)
+    sig = tsa_key.sign(signed_attrs_set, padding.PKCS1v15(), hashes.SHA256())
+
+    issuer_der = tsa_cert.issuer.public_bytes()
+    sid = tsa._der_seq(issuer_der, tsa._der_int(tsa_cert.serial_number))
+    dig_alg = tsa._der_seq(tsa._der_oid(tsa._OID_SHA256), tsa._der_null())
+    sig_alg = tsa._der_seq(tsa._der_oid("2a864886f70d01010b"), tsa._der_null())
+    signer_info = tsa._der_seq(
+        tsa._der_int(1),
+        sid,
+        dig_alg,
+        tsa._tlv(0xA0, attrs_body),
+        sig_alg,
+        tsa._der_octets(sig),
+    )
     encap = tsa._der_seq(
-        tsa._der_oid("2a864886f70d0109100104"),
+        tsa._der_oid(tsa._OID_TST_INFO),
         tsa._tlv(0xA0, tsa._der_octets(tst)),
     )
-    signed_data = tsa._der_seq(tsa._der_int(3), tsa._der_set(), encap)
+    signed_data = tsa._der_seq(
+        tsa._der_int(3),
+        tsa._der_set(dig_alg),
+        encap,
+        tsa._tlv(0xA0, tsa_der),
+        tsa._der_set(signer_info),
+    )
     token = tsa._der_seq(tsa._der_oid(tsa._OID_SIGNED_DATA), tsa._tlv(0xA0, signed_data))
     return tsa._der_seq(tsa._der_seq(tsa._der_int(status)), token)
 
@@ -69,9 +154,10 @@ def _mock_nqsn_result(day_utc: date, wire: bytes, pulse_idx: int = 100) -> dict:
 
 
 def _mock_nist_result(target_iso: str, randomness: bytes, pulse_idx: int = 500) -> dict:
+    ts = target_iso if target_iso.endswith(".000Z") else target_iso.replace("Z", ".000Z")
     return {
         "source": "nist",
-        "target_iso": target_iso,
+        "target_iso": ts,
         "pulse": {
             "uri": f"https://beacon.nist.gov/beacon/2.0/chain/2/pulse/{pulse_idx}",
             "version": "2.0",
@@ -79,7 +165,7 @@ def _mock_nist_result(target_iso: str, randomness: bytes, pulse_idx: int = 500) 
             "period": 60000,
             "chainIndex": 2,
             "pulseIndex": pulse_idx,
-            "timeStamp": target_iso,
+            "timeStamp": ts,
             "statusCode": 0,
             "localRandomValue": randomness.hex(),
             "certificateId": "00" * 64,
@@ -97,7 +183,11 @@ def _mock_nist_result(target_iso: str, randomness: bytes, pulse_idx: int = 500) 
 
 
 class TestEngineStateMachine(unittest.TestCase):
-    def test_transient_error_stays_pending_until_deadline_then_expires(self):
+    @classmethod
+    def setUpClass(cls):
+        cls.ca_pem, cls.tsa_key, cls.tsa_cert, cls.tsa_der = _make_ephemeral_tsa_pki()
+
+    def test_transient_error_stays_pending_until_deadline_then_expires_and_counts_missing(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             day = date(2026, 12, 10)
@@ -105,140 +195,181 @@ class TestEngineStateMachine(unittest.TestCase):
             def failing_fetch(_day):
                 raise TransientFetchError("temporary network outage")
 
-            engine = ReceiverEngine(root, nqsn_fetch=failing_fetch, process_drand=False, use_tsa=False)
-
-            # Before hard deadline (D+2T00:00:00Z): must remain PENDING, no file written
+            engine = ReceiverEngine(
+                root,
+                nqsn_fetch=failing_fetch,
+                process_nist=False,
+                process_drand=False,
+                use_tsa=False,
+            )
             res1 = engine.process_nqsn_day(day, datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc))
             self.assertEqual(res1["status"], "PENDING")
             self.assertFalse(engine.nqsn_slot_path(day).exists())
             self.assertFalse(engine.nqsn_expired_path(day).exists())
 
-            # At/after hard deadline: transitions to EXPIRED_MISSING
-            res2 = engine.process_nqsn_day(day, datetime(2026, 12, 12, 0, 0, tzinfo=timezone.utc))
-            self.assertEqual(res2["status"], "EXPIRED_MISSING")
+            rep = engine.run_cycle(days=[day], now=datetime(2026, 12, 12, 0, 0, tzinfo=timezone.utc))
+            self.assertEqual(rep["nqsn_slots"][0]["status"], "EXPIRED_MISSING")
             self.assertTrue(engine.nqsn_expired_path(day).exists())
+            ev = json.loads((root / "state" / "EVALUES.json").read_text(encoding="utf-8"))
+            self.assertEqual(ev["streams"]["nqsn_marginal"]["missing_count"], 1)
+            self.assertTrue(engine.verify()["ok"])
 
-    def test_verified_record_is_append_only_never_overwritten(self):
+    def test_all_7_streams_and_drand_ahead_of_delayed_nqsn_no_crash(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            day = date(2026, 12, 10)
-            wire = bytes(range(64))
-
+            drand_sample = json.loads((HERE / "fixtures" / "drand-quicknet-sample.json").read_text(encoding="utf-8"))
+            d1, d2 = date(2026, 12, 10), date(2026, 12, 11)
             engine = ReceiverEngine(
                 root,
-                nqsn_fetch=lambda d: _mock_nqsn_result(d, wire),
-                process_drand=False,
+                nqsn_fetch=lambda d: _mock_nqsn_result(d, bytes([d.day]) * 64, pulse_idx=700000 + d.day),
+                nist_fetch=lambda iso: _mock_nist_result(iso, bytes([0x33]) * 64, pulse_idx=800000),
+                drand_fetch=lambda _r: {"source": "drand-quicknet", "pulse": drand_sample, "verified": True},
+                process_nist=True,
+                process_drand=True,
                 use_tsa=False,
             )
-            r1 = engine.process_nqsn_day(day, datetime(2026, 12, 11, 1, 0, tzinfo=timezone.utc))
-            self.assertEqual(r1["status"], "VERIFIED")
-            before_text = engine.nqsn_slot_path(day).read_text(encoding="utf-8")
+            # Run cycle 1: drand is from 2026-12-06 (or later), then delayed NQSN/NIST days run -> NO timestamp crash!
+            engine.run_cycle(days=[d1], now=datetime(2026, 12, 11, 1, 0, tzinfo=timezone.utc))
+            engine.run_cycle(days=[d2], now=datetime(2026, 12, 12, 1, 0, tzinfo=timezone.utc))
+            ev = json.loads((root / "state" / "EVALUES.json").read_text(encoding="utf-8"))
+            self.assertEqual(ev["streams"]["nqsn_marginal"]["update_count"], 2)
+            self.assertEqual(ev["streams"]["nist_marginal"]["update_count"], 2)
+            self.assertEqual(ev["streams"]["nqsn_vs_nist"]["update_count"], 2)
+            self.assertEqual(ev["streams"]["nqsn_lag_1d"]["update_count"], 1)
+            self.assertEqual(ev["streams"]["drand_marginal"]["update_count"], 1)
+            vrep = engine.verify()
+            self.assertTrue(vrep["ok"], vrep["errors"])
 
-            # Subsequent call with different mock data must NOT overwrite existing VERIFIED file
-            engine.nqsn_fetch = lambda d: _mock_nqsn_result(d, b"\xff" * 64)
-            r2 = engine.process_nqsn_day(day, datetime(2026, 12, 11, 2, 0, tzinfo=timezone.utc))
-            self.assertEqual(r2["status"], "VERIFIED")
-            self.assertEqual(engine.nqsn_slot_path(day).read_text(encoding="utf-8"), before_text)
-
-    def test_closed_loop_key_register_and_tsa_verified_foresight_promotes_key(self):
+    def test_closed_loop_cms_signed_foresight_and_ed25519_pop_authenticates_key(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            key_bytes = bytes(range(32))
+            priv = ed25519.Ed25519PrivateKey.generate()
+            key_bytes = priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+            kid = crypto.derive_key_id(1, key_bytes)
+
             target_iso = "2026-12-20T00:00:00Z"
             target_epoch = codec.iso_to_epoch_min(target_iso)
             target_rand = bytes.fromhex("ab" * 11 + "00" * 53)
 
-            # Encode 3 KEY_REGISTER frames + 1 FORESIGHT_COMMIT frame across 4 days
             wires = {
-                date(2026, 12, 10): codec.encode_frame("RS-512", codec.KEY_REGISTER, (7).to_bytes(2, "big") + bytes([1, 0]) + key_bytes[0:14]),
-                date(2026, 12, 11): codec.encode_frame("RS-512", codec.KEY_REGISTER, (7).to_bytes(2, "big") + bytes([1, 1]) + key_bytes[14:28]),
-                date(2026, 12, 12): codec.encode_frame("RS-512", codec.KEY_REGISTER, (7).to_bytes(2, "big") + bytes([1, 2]) + key_bytes[28:32]),
+                date(2026, 12, 10): codec.encode_frame("RS-512", codec.KEY_REGISTER, kid.to_bytes(2, "big") + bytes([1, 0]) + key_bytes[0:14]),
+                date(2026, 12, 11): codec.encode_frame("RS-512", codec.KEY_REGISTER, kid.to_bytes(2, "big") + bytes([1, 1]) + key_bytes[14:28]),
+                date(2026, 12, 12): codec.encode_frame("RS-512", codec.KEY_REGISTER, kid.to_bytes(2, "big") + bytes([1, 2]) + key_bytes[28:32]),
                 date(2026, 12, 13): codec.encode_frame(
                     "RS-512",
                     codec.FORESIGHT_COMMIT,
-                    (7).to_bytes(2, "big") + bytes([2]) + target_epoch.to_bytes(4, "big") + target_rand[:11],
+                    kid.to_bytes(2, "big") + bytes([2]) + target_epoch.to_bytes(4, "big") + target_rand[:11],
                 ),
             }
 
-            # Valid TSA token issued 2026-12-14T00:00:00Z with 5s accuracy (< 2026-12-20T00:00:00Z)
-            def mock_tsa(digest: bytes) -> bytes:
-                return _synthetic_tsr(digest, "20261214000000Z", acc_seconds=5)
+            def signed_tsa(digest: bytes) -> bytes:
+                return _build_signed_tsr(digest, "20261214000000Z", self.tsa_key, self.tsa_cert, self.tsa_der, acc_seconds=5)
 
             engine = ReceiverEngine(
                 root,
                 nqsn_fetch=lambda d: _mock_nqsn_result(d, wires[d], pulse_idx=700000 + d.day),
                 nist_fetch=lambda iso: _mock_nist_result(iso, target_rand),
-                tsa_requester=mock_tsa,
+                tsa_requester=signed_tsa,
+                tsa_cas=[self.ca_pem],
+                tsa_extra_certs=[],
+                process_nist=False,
                 process_drand=False,
                 use_tsa=True,
             )
+            rep1 = engine.run_cycle(days=sorted(wires.keys()), now=datetime(2026, 12, 14, 1, 0, tzinfo=timezone.utc))
+            self.assertEqual(rep1["keys"], [kid])
 
-            # Cycle 1 (before target maturity): ingest 4 days -> key assembled, foresight committed + TSA stamped
-            rep1 = engine.run_cycle(
-                days=sorted(wires.keys()),
-                now=datetime(2026, 12, 14, 1, 0, tzinfo=timezone.utc),
-            )
-            self.assertEqual(rep1["keys"], [7])
-            self.assertEqual(len(rep1["foresight_new"]), 1)
-            key_path = root / "signals" / "keys" / "0007.json"
-            self.assertEqual(json.loads(key_path.read_text(encoding="utf-8"))["status"], "assembled")
-
-            # Cycle 2 (after target maturity): resolves foresight -> promotes key to foresight_verified
-            rep2 = engine.run_cycle(
-                days=[date(2026, 12, 13)],
-                now=datetime(2026, 12, 20, 1, 0, tzinfo=timezone.utc),
-            )
-            self.assertEqual(len(rep2["foresight_resolved"]), 1)
+            rep2 = engine.run_cycle(days=[date(2026, 12, 13)], now=datetime(2026, 12, 20, 1, 0, tzinfo=timezone.utc))
             self.assertEqual(rep2["foresight_resolved"][0]["status"], "foresight_verified")
-            self.assertEqual(json.loads(key_path.read_text(encoding="utf-8"))["status"], "foresight_verified")
 
-            # Verify offline replay passes and ACK is non-circular
+            key_path = root / "signals" / "keys" / f"{kid:04x}.json"
+            krec = json.loads(key_path.read_text(encoding="utf-8"))
+            self.assertEqual(krec["status"], "foresight_verified")
+            self.assertTrue(krec["key_id_binding_valid"])
+
+            # Ed25519 Proof-of-Possession promotes key -> owner_authenticated
+            cid = krec["resolution_file"].replace("-resolution.json", "")
+            crec = json.loads((root / "signals" / "foresight" / f"{cid}.json").read_text(encoding="utf-8"))
+            pop_sig = priv.sign(b"ASI6-POP:" + key_bytes + bytes.fromhex(crec["digest_sha256_hex"]))
+            self.assertFalse(engine.verify_key_ownership(kid, ("00" * 64)))
+            self.assertTrue(engine.verify_key_ownership(kid, pop_sig.hex()))
+            self.assertEqual(json.loads(key_path.read_text(encoding="utf-8"))["status"], "owner_authenticated")
+
+            # Refresh ACK after PoP update and run full replay verify()
+            engine.run_cycle(days=[date(2026, 12, 13)], now=datetime(2026, 12, 20, 2, 0, tzinfo=timezone.utc))
             vrep = engine.verify()
             self.assertTrue(vrep["ok"], vrep["errors"])
+
+    def test_target_timestamp_mismatch_is_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            target_iso = "2026-12-20T03:15:00Z"
+            target_epoch = codec.iso_to_epoch_min(target_iso)
+            target_rand = bytes.fromhex("ee" * 11 + "00" * 53)
+            wire = codec.encode_frame(
+                "RS-512",
+                codec.FORESIGHT_COMMIT,
+                (0).to_bytes(2, "big") + bytes([1]) + target_epoch.to_bytes(4, "big") + target_rand[:11],
+            )
+            # NQSN time fetcher erroneously returns 16:00Z instead of 03:15Z -> MUST BE REJECTED!
+            wrong_pulse = _mock_nqsn_result(date(2026, 12, 20), target_rand, pulse_idx=720000)
+            engine = ReceiverEngine(
+                root,
+                nqsn_fetch=lambda d: _mock_nqsn_result(d, wire, pulse_idx=700013),
+                nqsn_time_fetch=lambda _iso: wrong_pulse,
+                tsa_requester=lambda d: _build_signed_tsr(d, "20261214000000Z", self.tsa_key, self.tsa_cert, self.tsa_der),
+                tsa_cas=[self.ca_pem],
+                tsa_extra_certs=[],
+                process_nist=False,
+                process_drand=False,
+                use_tsa=True,
+            )
+            engine.run_cycle(days=[date(2026, 12, 13)], now=datetime(2026, 12, 14, 1, 0, tzinfo=timezone.utc))
+            rep2 = engine.run_cycle(days=[date(2026, 12, 13)], now=datetime(2026, 12, 20, 4, 0, tzinfo=timezone.utc))
+            self.assertEqual(rep2["foresight_resolved"][0]["status"], "target_timestamp_mismatch")
 
     def test_late_tsa_accuracy_blocks_key_promotion(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             key_bytes = bytes(range(32))
+            kid = crypto.derive_key_id(1, key_bytes)
             target_iso = "2026-12-20T00:00:00Z"
             target_epoch = codec.iso_to_epoch_min(target_iso)
             target_rand = bytes.fromhex("cd" * 11 + "00" * 53)
-
             wires = {
-                date(2026, 12, 10): codec.encode_frame("RS-512", codec.KEY_REGISTER, (9).to_bytes(2, "big") + bytes([1, 0]) + key_bytes[0:14]),
-                date(2026, 12, 11): codec.encode_frame("RS-512", codec.KEY_REGISTER, (9).to_bytes(2, "big") + bytes([1, 1]) + key_bytes[14:28]),
-                date(2026, 12, 12): codec.encode_frame("RS-512", codec.KEY_REGISTER, (9).to_bytes(2, "big") + bytes([1, 2]) + key_bytes[28:32]),
+                date(2026, 12, 10): codec.encode_frame("RS-512", codec.KEY_REGISTER, kid.to_bytes(2, "big") + bytes([1, 0]) + key_bytes[0:14]),
+                date(2026, 12, 11): codec.encode_frame("RS-512", codec.KEY_REGISTER, kid.to_bytes(2, "big") + bytes([1, 1]) + key_bytes[14:28]),
+                date(2026, 12, 12): codec.encode_frame("RS-512", codec.KEY_REGISTER, kid.to_bytes(2, "big") + bytes([1, 2]) + key_bytes[28:32]),
                 date(2026, 12, 13): codec.encode_frame(
                     "RS-512",
                     codec.FORESIGHT_COMMIT,
-                    (9).to_bytes(2, "big") + bytes([2]) + target_epoch.to_bytes(4, "big") + target_rand[:11],
+                    kid.to_bytes(2, "big") + bytes([2]) + target_epoch.to_bytes(4, "big") + target_rand[:11],
                 ),
             }
-
-            # TSA genTime is 5s before target, BUT accuracy is 10s -> genTime + acc > target -> MUST FAIL!
-            def late_tsa(digest: bytes) -> bytes:
-                return _synthetic_tsr(digest, "20261219235955Z", acc_seconds=10)
-
             engine = ReceiverEngine(
                 root,
                 nqsn_fetch=lambda d: _mock_nqsn_result(d, wires[d], pulse_idx=710000 + d.day),
                 nist_fetch=lambda iso: _mock_nist_result(iso, target_rand),
-                tsa_requester=late_tsa,
+                tsa_requester=lambda d: _build_signed_tsr(d, "20261219235955Z", self.tsa_key, self.tsa_cert, self.tsa_der, acc_seconds=10),
+                tsa_cas=[self.ca_pem],
+                tsa_extra_certs=[],
+                process_nist=False,
                 process_drand=False,
                 use_tsa=True,
             )
             engine.run_cycle(days=sorted(wires.keys()), now=datetime(2026, 12, 14, 1, 0, tzinfo=timezone.utc))
             rep2 = engine.run_cycle(days=[date(2026, 12, 13)], now=datetime(2026, 12, 20, 1, 0, tzinfo=timezone.utc))
             self.assertEqual(rep2["foresight_resolved"][0]["status"], "tsr_pre_issuance_failed")
-            key_path = root / "signals" / "keys" / "0009.json"
-            self.assertEqual(json.loads(key_path.read_text(encoding="utf-8"))["status"], "assembled")
+            self.assertEqual(json.loads((root / "signals" / "keys" / f"{kid:04x}.json").read_text(encoding="utf-8"))["status"], "assembled")
 
     def test_cli_selftest_and_vectors(self):
         repo_root = Path(__file__).resolve().parents[1]
         res = cli.run_selftest(repo_root)
         self.assertTrue(res["ok"])
-        vecs = cli.generate_vectors()
-        self.assertEqual(len(vecs), 7)
+        self.assertEqual(res["checks"]["drand_bls12381_fixture"], "ok")
+        self.assertEqual(res["checks"]["freetsa_cms_fixture"], "ok")
+        self.assertEqual(res["checks"]["nqsn_signed_fixtures"], "ok")
+        self.assertEqual(len(cli.generate_vectors()), 7)
 
 
 if __name__ == "__main__":

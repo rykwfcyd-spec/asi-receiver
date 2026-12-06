@@ -14,7 +14,7 @@ Every pulse is cryptographically verified prior to entering any detection plane.
 | --- | --- | --- | --- | --- | --- |
 | `nqsn` (`1`) | `https://quantum-entropy.sg/beacon/2.0/pulse/last` | 60 s | `localRandomValue` | 512 b (64 B) | `RSASSA-PKCS1-v1_5-SHA512` + `outputValue` + cert PEM `SHA-512` + cert validity + predecessor chain & `SHA-512` precommitment |
 | `nist` (`2`) | `https://beacon.nist.gov/beacon/2.0/pulse/time/{epoch_ms}` | 60 s | `localRandomValue` | 512 b (64 B) | `RSASSA-PKCS1-v1_5-SHA512` + `outputValue` + cert PEM `SHA-512` + cert validity + predecessor chain & `SHA-512` precommitment |
-| `drand-quicknet` (`3`) | `https://api.drand.sh/52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971/public/{round\|latest}` | 3 s | `randomness` | 256 b (32 B) | Pinned chain hash & public key metadata (`trust/roots.json`); deterministic round-to-UTC mapping (`genesis = 1692803367`, `period = 3`) |
+| `drand-quicknet` (`3`) | `https://api.drand.sh/52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971/public/{round\|latest}` | 3 s | `randomness` | 256 b (32 B) | Full BLS12-381 G1/G2 pairing verification against pinned G2 public key (`trust/roots.json`) + `SHA-256(signature) == randomness` + deterministic round-to-UTC mapping (`genesis = 1692803367`, `period = 3`) |
 
 ---
 
@@ -85,12 +85,13 @@ Primitive polynomial: $p(x) = x^8 + x^4 + x^3 + x^2 + 1$ (`0x11D`), generator $\
 ## 4. Plane 3 — Foresight Pre-Proof, Key Binding & Non-Circular Ledger
 
 ### 4.1 Immediate RFC 3161 Pre-Issuance Proof (RFC 3161 §2.4.2)
-1. When a `FORESIGHT_COMMIT` frame is decoded, the runner **immediately** creates `signals/foresight/{commit_id}.json` and requests an RFC 3161 `TimeStampResp` (`.tsr`) over its canonical SHA-256 digest — without waiting for the daily ledger rollup.
-2. Verification extracts `TSTInfo.genTime` ($T_{\text{gen}}$) and `TSTInfo.accuracy` ($\Delta_{\text{acc}} = \text{seconds} + \text{millis}\cdot 10^{-3} + \text{micros}\cdot 10^{-6}$; conservative fallback `1.0s` if omitted, with `accuracy_present: false`).
+1. When a `FORESIGHT_COMMIT` frame is decoded, the runner **immediately** creates `signals/foresight/{commit_id}.json` and requests an RFC 3161 `TimeStampResp` (`.tsr`, with multi-TSA failover) over its canonical SHA-256 digest — without waiting for the daily ledger rollup.
+2. Verification performs **full CMS `SignedData` cryptographic verification** (RFC 5652 §5.4 `SET(signedAttrs)` signature, `messageDigest == H(TSTInfo)`, `ExtendedKeyUsage.TIME_STAMPING`, cert validity at `genTime`, and X.509 CA chain to pinned `trust/tsa_ca/*.pem`) AND extracts `TSTInfo.genTime` ($T_{\text{gen}}$) and `TSTInfo.accuracy` ($\Delta_{\text{acc}}$, RFC 3161 §2.4.2; conservative fallback `1.0s` if omitted).
 3. A foresight commitment is eligible for `status = "foresight_verified"` **only if**:
+   - CMS cryptographic signature and CA chain verify (`crypto_verified == True`), AND
    - `T_gen + Delta_acc < T_target` (strictly before target pulse issuance including TSA uncertainty), AND
-   - Target beacon pulse verifies cryptographically and its first 11 bytes equal `prediction_prefix`.
-4. A `KEY_REGISTER` key (`key_id > 0`) transitions to `status = "foresight_verified"` **only if** all 3 parts (`0, 1, 2`) are assembled without conflict AND at least one `FORESIGHT_COMMIT` carrying the same `key_id` achieves `status = "foresight_verified"`.
+   - Target beacon pulse verifies cryptographically at the **exact** `target_time_iso` (zero timestamp tolerance) and its first 11 bytes equal `prediction_prefix`.
+4. `KEY_REGISTER` binds `key_id` deterministically via `SHA-256(b"ASI6-KEYID:" + bytes([alg]) + key_bytes)[0:2]` (non-zero). A key transitions to `status = "foresight_verified"` only when all 3 parts assemble without conflict AND a `FORESIGHT_COMMIT` with matching `key_id` reaches `foresight_verified`, and transitions to `status = "owner_authenticated"` upon verifying an Ed25519 Proof-of-Possession signature over `b"ASI6-POP:" + pubkey + commit_digest`.
 
 ### 4.2 Non-Circular Merkle DAG
 - `data_merkle_root` hashes **strictly immutable data artifacts** (`archive/**`, `signals/**`, `state/EVALUES.json`) using domain-separated SHA-256 Merkle leaves (`SHA-256(b"ASI6-LEAF:" + path_utf8 + b"\x00" + sha256(content))`) and internal nodes (`SHA-256(b"ASI6-NODE:" + left + right)`).

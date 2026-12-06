@@ -166,6 +166,14 @@ def verify_beacon20_pair(pulse, prev, expected_host) -> dict:
     }
 
 
+DRAND_QUICKNET_PUBKEY_HEX = (
+    "83cf0f2896adee7eb8b5f01fcad3912212c437e0073e911fb90022d3e760183c"
+    "8c4b450b6a0a6c3ac6a5776a2d1064510d1fec758c921cc22b0e17e63aaf4bcb"
+    "5ed66304de9cf809bd274ca73bab4af5a6e9c76a4bc09e76eae8991ef5ece45a"
+)
+DRAND_QUICKNET_DST = b"BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_NUL_"
+
+
 def drand_time_for_round(rnd: int) -> str:
     """Deterministic drand timestamp: 1692803367 + (round - 1) * 3, ISO UTC."""
     if type(rnd) is not int or rnd < 1:
@@ -175,8 +183,14 @@ def drand_time_for_round(rnd: int) -> str:
         "%Y-%m-%dT%H:%M:%SZ")
 
 
-def verify_drand_pulse(pulse, expected_round=None) -> dict:
-    """Validate a drand quicknet beacon JSON object (offline format checks)."""
+def verify_drand_pulse(
+    pulse,
+    expected_round=None,
+    *,
+    pubkey_hex: str = DRAND_QUICKNET_PUBKEY_HEX,
+    verify_bls: bool = True,
+) -> dict:
+    """Cryptographically verify a drand quicknet pulse (BLS12-381 G1/G2 + SHA-256 randomness)."""
     if not isinstance(pulse, dict):
         raise ValueError("drand pulse must be a dict")
     missing = [k for k in ("round", "randomness", "signature") if k not in pulse]
@@ -186,29 +200,69 @@ def verify_drand_pulse(pulse, expected_round=None) -> dict:
     if type(rnd) is not int or rnd < 1:
         raise ValueError("bad drand round")
     randomness = raw(pulse["randomness"], 32)  # 64 hex chars = 32 bytes
-    signature = raw(pulse["signature"])
-    if len(signature) not in (48, 96):         # BLS12-381 G1 (48 B, quicknet) or G2 (96 B)
-        raise ValueError("bad drand signature length")
+    signature = raw(pulse["signature"], 48)    # quicknet BLS12-381 G1 signature = 48 bytes
+    rand_matches_sig = hashlib.sha256(signature).digest() == randomness
+
+    bls_ok = False
+    if verify_bls:
+        try:
+            from py_ecc.optimized_bls12_381 import G2, pairing
+            from py_ecc.bls.hash_to_curve import hash_to_G1
+            from py_ecc.bls.g2_primitives import pubkey_to_G1, signature_to_G2
+
+            msg = hashlib.sha256(rnd.to_bytes(8, "big")).digest()
+            H = hash_to_G1(msg, DRAND_QUICKNET_DST, hashlib.sha256)
+            pk_g2 = signature_to_G2(raw(pubkey_hex, 96))
+            sig_g1 = pubkey_to_G1(signature)
+            bls_ok = bool(pairing(G2, sig_g1) == pairing(pk_g2, H))
+        except Exception:
+            bls_ok = False
+
     ts = pulse.get("time") or ""
-    result = {
-        "round": rnd,
-        "expected_round_ok": True,
-        "randomness_hex": randomness.hex(),
-        "signature_hex": signature.hex(),
-        "timestamp_ok": True,
-        "expected_time": drand_time_for_round(rnd),
-        "randomness": randomness,
-    }
-    if expected_round is not None:
-        result["expected_round_ok"] = (rnd == expected_round)
+    ts_ok = True
     if ts:
         s = ts[:-1] + "+00:00" if ts.endswith("Z") else ts
         try:
             dt = datetime.fromisoformat(s)
             epoch = int(dt.timestamp())
+            ts_ok = (epoch == DRAND_GENESIS + (rnd - 1) * DRAND_PERIOD)
         except ValueError:
-            result["timestamp_ok"] = False
-        else:
-            result["timestamp_ok"] = (
-                epoch == DRAND_GENESIS + (rnd - 1) * DRAND_PERIOD)
-    return result
+            ts_ok = False
+
+    expected_round_ok = True if expected_round is None else (rnd == expected_round)
+    return {
+        "round": rnd,
+        "expected_round_ok": expected_round_ok,
+        "randomness_hex": randomness.hex(),
+        "signature_hex": signature.hex(),
+        "randomness_matches_signature": rand_matches_sig,
+        "bls_signature_valid": bls_ok,
+        "timestamp_ok": ts_ok,
+        "expected_time": drand_time_for_round(rnd),
+        "verified": bool(expected_round_ok and ts_ok and rand_matches_sig and bls_ok),
+    }
+
+
+def derive_key_id(alg: int, key_bytes: bytes) -> int:
+    """Deterministic 16-bit non-zero key_id bound to (alg, 32-byte key)."""
+    if len(key_bytes) != 32:
+        raise ValueError("key_bytes must be 32 bytes")
+    val = int.from_bytes(
+        hashlib.sha256(b"ASI6-KEYID:" + bytes([alg]) + key_bytes).digest()[:2],
+        "big",
+    )
+    return val if val != 0 else 1
+
+
+def verify_ed25519_pop(pubkey_bytes: bytes, commit_digest_hex: str, signature_bytes: bytes) -> bool:
+    """Verify Ed25519 proof-of-possession signature over ASI6-POP || pubkey || commit_digest."""
+    _require_crypto()
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    if len(pubkey_bytes) != 32 or len(signature_bytes) != 64:
+        return False
+    msg = b"ASI6-POP:" + pubkey_bytes + raw(commit_digest_hex, 32)
+    try:
+        Ed25519PublicKey.from_public_bytes(pubkey_bytes).verify(signature_bytes, msg)
+        return True
+    except InvalidSignature:
+        return False

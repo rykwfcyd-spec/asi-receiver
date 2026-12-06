@@ -202,7 +202,7 @@ class GlobalMonitor:
             "nqsn_marginal": 512,   # NQSN localRandomValue width
             "nist_marginal": 512,   # NIST localRandomValue width
             "drand_marginal": 256,  # drand randomness width
-            "nqsn_vs_nist": 256,    # truncated common width for comparison
+            "nqsn_vs_nist": 512,    # NQSN vs NIST localRandomValue (512-bit)
             "nqsn_lag_1d": 512,
             "nqsn_lag_2d": 512,
             "nqsn_lag_7d": 512,
@@ -216,14 +216,13 @@ class GlobalMonitor:
 
     def observe(self, name: str, ts, s: int | None = None,
                 missing: bool = False) -> float:
-        """Feed one stream.  s=None requires missing=True."""
+        """Feed one stream in strictly increasing per-stream chronological order.
+        Independent sources may advance at different cadences without blocking
+        one another; each stream remains a valid F_t-martingale so the uniform
+        arithmetic average global_e satisfies Ville's inequality (<= 1e-6)."""
         if name not in self.streams:
             raise ValueError(f"unknown stream {name!r}")
         ts = _as_utc(ts)
-        if self.last_processed_ts is not None and ts < self.last_processed_ts:
-            raise ValueError(
-                f"global out-of-order timestamp {ts.isoformat()} < "
-                f"{self.last_processed_ts.isoformat()}")
         mon = self.streams[name]
         if missing:
             if s is not None:
@@ -231,7 +230,8 @@ class GlobalMonitor:
             res = mon.observe_missing(ts)
         else:
             res = mon.observe(ts, s)
-        self.last_processed_ts = ts
+        if self.last_processed_ts is None or ts > self.last_processed_ts:
+            self.last_processed_ts = ts
         return res
 
     @property

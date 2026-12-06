@@ -5,10 +5,10 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "asi-receiver"
 version = "6.0.0"
-description = "Deterministic multi-beacon receiver with always-valid e-values, Reed-Solomon framing, and RFC 3161 provenance."
+description = "Deterministic multi-beacon receiver with always-valid e-values, Reed-Solomon framing, BLS12-381/RSA verification, and cryptographic RFC 3161 provenance."
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["cryptography==46.0.4"]
+dependencies = ["cryptography==46.0.4", "py_ecc==8.0.0"]
 
 [project.scripts]
 asi-receiver = "asi_receiver.cli:main"

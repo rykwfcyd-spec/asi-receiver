@@ -172,22 +172,12 @@ def _reference_url(ref: dict, expected_host: str) -> str:
     return uri
 
 
-def fetch_nqsn_anchor(day_utc: date, max_day_hops: int = 10) -> dict:
-    """Fetch and verify the NQSN day anchor for UTC day ``day_utc``.
-
-    Walks ``/beacon/2.0/pulse/last`` following ``Day`` links (bounded by
-    ``max_day_hops``) to the exact ``YYYY-MM-DDT16:00:00.000Z`` pulse,
-    then fetches the ``Previous`` pulse and the certificate PEM and runs
-    full Beacon 2.0 verification (pulse + predecessor pair).
-
-    Raises :class:`TransientFetchError` when the anchor is not reachable
-    yet (engine retries before the hard deadline), :class:`PermanentFetchError`
-    for structural problems.
-    """
-    if not isinstance(day_utc, date) or isinstance(day_utc, datetime):
-        raise IngestError("day_utc must be a datetime.date")
-    target_iso = f"{day_utc.isoformat()}T16:00:00.000Z"
+def fetch_nqsn_time(target_iso: str, max_day_hops: int = 10) -> dict:
+    """Fetch and cryptographically verify the NQSN pulse at exact UTC minute ``target_iso``."""
     target_ms = _iso_to_ms(target_iso)
+    target_dt = datetime.fromtimestamp(target_ms / 1000.0, tz=timezone.utc)
+    if target_dt.second != 0 or target_dt.microsecond != 0:
+        raise PermanentFetchError(f"NQSN target timestamp must be minute-aligned: {target_iso!r}")
 
     pulse = _unwrap_pulse(get_json(NQSN_PULSE_LAST))
     if not isinstance(pulse, dict) or "pulseIndex" not in pulse:
@@ -195,7 +185,6 @@ def fetch_nqsn_anchor(day_utc: date, max_day_hops: int = 10) -> dict:
 
     hops = 0
     while _pulse_time_ms(pulse) != target_ms:
-        # Fast path: direct pulse-index arithmetic when the beacon is dense.
         cur_ms = _pulse_time_ms(pulse)
         delta_min = (cur_ms - target_ms) // 60000
         if delta_min != 0:
@@ -208,35 +197,38 @@ def fetch_nqsn_anchor(day_utc: date, max_day_hops: int = 10) -> dict:
                         pulse = cand
                         break
                 except IngestError:
-                    pass  # fall back to Day-link hopping
+                    pass
         day_ref = _find_ref(pulse, "day")
-        if day_ref is None:
+        if day_ref is None or hops >= max_day_hops:
             raise TransientFetchError(
-                f"NQSN day anchor {target_iso} not reachable "
-                f"(no Day link at pulse {pulse.get('pulseIndex')})")
-        if hops >= max_day_hops:
-            raise TransientFetchError(
-                f"NQSN day anchor {target_iso} not reachable within "
-                f"{max_day_hops} Day hops")
+                f"NQSN pulse at exact time {target_iso} not reachable within {max_day_hops} hops"
+            )
         pulse = _unwrap_pulse(get_json(_reference_url(day_ref, NQSN_HOST)))
         hops += 1
 
+    if _pulse_time_ms(pulse) != target_ms:
+        raise PermanentFetchError(
+            f"NQSN timestamp mismatch: got {pulse.get('timeStamp')!r}, expected {target_iso!r}"
+        )
+
     prev_ref = _find_ref(pulse, "previous")
     if prev_ref is None:
-        raise PermanentFetchError("anchor pulse has no Previous reference")
+        raise PermanentFetchError("pulse has no Previous reference")
     previous = _unwrap_pulse(get_json(_reference_url(prev_ref, NQSN_HOST)))
-
     cert_pem = fetch_nqsn_certificate(pulse["certificateId"])
 
     verif = crypto.verify_beacon20_pulse(pulse, cert_pem, NQSN_HOST)
     pair = crypto.verify_beacon20_pair(pulse, previous, NQSN_HOST)
-    verified = bool(verif.get("verified")) and bool(pair.get("previous_link_valid")) \
-        and bool(pair.get("precommitment_valid")) and bool(pair.get("adjacent"))
-
+    verified = (
+        bool(verif.get("verified"))
+        and bool(pair.get("previous_link_valid"))
+        and bool(pair.get("precommitment_valid"))
+        and bool(pair.get("adjacent"))
+    )
     return {
         "source": "nqsn",
-        "day_utc": day_utc.isoformat(),
-        "anchor_timeStamp": target_iso,
+        "day_utc": target_dt.date().isoformat(),
+        "anchor_timeStamp": pulse["timeStamp"],
         "day_hops": hops,
         "pulse": pulse,
         "previous": previous,
@@ -245,6 +237,13 @@ def fetch_nqsn_anchor(day_utc: date, max_day_hops: int = 10) -> dict:
         "pair_check": pair,
         "verified": verified,
     }
+
+
+def fetch_nqsn_anchor(day_utc: date, max_day_hops: int = 10) -> dict:
+    """Fetch and cryptographically verify the NQSN 16:00:00.000Z anchor for UTC day ``day_utc``."""
+    if not isinstance(day_utc, date) or isinstance(day_utc, datetime):
+        raise IngestError("day_utc must be a datetime.date")
+    return fetch_nqsn_time(f"{day_utc.isoformat()}T16:00:00.000Z", max_day_hops=max_day_hops)
 
 
 # ------------------------------------------------------------------ NIST
@@ -262,6 +261,12 @@ def fetch_nist_time(target_iso: str) -> dict:
     pulse = _unwrap_pulse(get_json(url))
     if not isinstance(pulse, dict) or "pulseIndex" not in pulse:
         raise PermanentFetchError("nist pulse/time did not return a pulse object")
+
+    # Strict exact-timestamp enforcement (never accept a stale or nearby pulse)
+    if _pulse_time_ms(pulse) != ms:
+        raise TransientFetchError(
+            f"NIST timestamp mismatch: got {pulse.get('timeStamp')!r}, expected {target_iso!r}"
+        )
 
     # Structural validation (version/cipher/period/references/uri/timestamp).
     crypto.message(pulse, NIST_HOST)
@@ -340,6 +345,6 @@ def fetch_drand_round(round_num: int | None = None) -> dict:
             "host": host,
             "pulse": pulse,
             "verification": verif,
-            "verified": bool(verif["expected_round_ok"]) and bool(verif["timestamp_ok"]),
+            "verified": bool(verif["verified"]),
         }
     raise last_exc or TransientFetchError("drand fetch failed")
