@@ -206,7 +206,7 @@ def verify_drand_pulse(
     bls_ok = False
     if verify_bls:
         try:
-            from py_ecc.optimized_bls12_381 import G2, pairing
+            from py_ecc.optimized_bls12_381 import G2, pairing, is_inf, multiply, curve_order
             from py_ecc.bls.hash_to_curve import hash_to_G1
             from py_ecc.bls.g2_primitives import pubkey_to_G1, signature_to_G2
 
@@ -214,7 +214,9 @@ def verify_drand_pulse(
             H = hash_to_G1(msg, DRAND_QUICKNET_DST, hashlib.sha256)
             pk_g2 = signature_to_G2(raw(pubkey_hex, 96))
             sig_g1 = pubkey_to_G1(signature)
-            bls_ok = bool(pairing(G2, sig_g1) == pairing(pk_g2, H))
+            bls_ok = (not is_inf(sig_g1) and not is_inf(pk_g2)
+                      and is_inf(multiply(sig_g1, curve_order)) and is_inf(multiply(pk_g2, curve_order))
+                      and pairing(G2, sig_g1) == pairing(pk_g2, H))
         except Exception:
             bls_ok = False
 
