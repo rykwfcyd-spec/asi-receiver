@@ -1,0 +1,35 @@
+{
+ "computed_utc": "2026-12-07T08:09:29.255Z",
+ "data_merkle_root": "1dd60718770a3afec5b8e6f676c4b5ae7240ed7332216cd12cce60b46c51626b",
+ "date": "2026-12-07",
+ "leaf_count": 6,
+ "leaf_manifest": [
+  {
+   "path": "archive/drand/round-34599752.json",
+   "sha256": "dc38f57400d98ee72f9bc114a14c76f5e4d3ab97c7f5fdabbb2ce5b2b1378926"
+  },
+  {
+   "path": "archive/drand/round-34606952.json",
+   "sha256": "ac50039bcd1a16b47a43ef9c8bbeed50c173929ac4e2815169bee162ca636551"
+  },
+  {
+   "path": "signals/rejections/drand-34599752.json",
+   "sha256": "69c1c939af3f918f68aba0e4fa08032b53b09ed20710cd5cc3c83008cac2d4d5"
+  },
+  {
+   "path": "signals/rejections/drand-34606952.json",
+   "sha256": "3f2f3e2f66da33afb73b49f9a773133a840c446987ab38506c7169136230f75c"
+  },
+  {
+   "path": "state/EVALUES.json",
+   "sha256": "7726ae14f8090e9b0581efd2a4994f981434bf8616538272ac6bd778783c8643"
+  },
+  {
+   "path": "state/SCHEDULE.json",
+   "sha256": "c48a9db6089c1d565708df601abd654e4c58784effb6f0b761c1f0abd23ede1d"
+  }
+ ],
+ "schema": "asi-receiver.v6/merkle",
+ "seq": 2,
+ "tsr": null
+}
