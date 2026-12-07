@@ -1,0 +1,25 @@
+{
+ "computed_utc": "2026-12-07T00:13:02.806Z",
+ "data_merkle_root": "93f624b92260ebb681d3b63383fa57fce5c2c543d4a3e96273bfc422ac7d134f",
+ "date": "2026-12-07",
+ "leaf_count": 2,
+ "leaf_manifest": [
+  {
+   "path": "state/EVALUES.json",
+   "sha256": "0959de6eb50f5424334dbbd32a32797226b792401e06032c0ab10fa3fd9cc324"
+  },
+  {
+   "path": "state/SCHEDULE.json",
+   "sha256": "c48a9db6089c1d565708df601abd654e4c58784effb6f0b761c1f0abd23ede1d"
+  }
+ ],
+ "schema": "asi-receiver.v6/merkle",
+ "seq": 1,
+ "tsr": {
+  "accuracy_sec": 1.0,
+  "gen_time": "2026-12-07T00:13:03+00:00",
+  "message_imprint_hash_hex": "93f624b92260ebb681d3b63383fa57fce5c2c543d4a3e96273bfc422ac7d134f",
+  "status": 0,
+  "status_ok": true
+ }
+}
