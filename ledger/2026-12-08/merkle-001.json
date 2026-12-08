@@ -1,0 +1,67 @@
+{
+ "computed_utc": "2026-12-08T01:59:18.184Z",
+ "data_merkle_root": "4148aabafca1aead93b143e07310317b4ba2e8a091fabfb40d1b4f9bb386ec48",
+ "date": "2026-12-08",
+ "leaf_count": 14,
+ "leaf_manifest": [
+  {
+   "path": "archive/drand/round-34599752.json",
+   "sha256": "dc38f57400d98ee72f9bc114a14c76f5e4d3ab97c7f5fdabbb2ce5b2b1378926"
+  },
+  {
+   "path": "archive/drand/round-34606952.json",
+   "sha256": "ac50039bcd1a16b47a43ef9c8bbeed50c173929ac4e2815169bee162ca636551"
+  },
+  {
+   "path": "archive/drand/round-34614152.json",
+   "sha256": "700bd96e1f37a4cf088b3b48eb05a490313fad1ab5e654afd47db96273716541"
+  },
+  {
+   "path": "archive/drand/round-34621352.json",
+   "sha256": "e26d539b9a8f7f794a9778fc48b788791109b98dc49706f4d6b9f25b43a45bef"
+  },
+  {
+   "path": "archive/drand/round-34628552.json",
+   "sha256": "1b3b4cb47a6d35d75354191cd0a4d7c6a7c8b301659f0e0daa38aa8ce5dcd33c"
+  },
+  {
+   "path": "archive/nqsn/2026-12-07.json",
+   "sha256": "cea7c49126322c9574f81bb2a9109a840e46ed03ef9e4cee029e8661119dbf09"
+  },
+  {
+   "path": "signals/rejections/drand-34599752.json",
+   "sha256": "69c1c939af3f918f68aba0e4fa08032b53b09ed20710cd5cc3c83008cac2d4d5"
+  },
+  {
+   "path": "signals/rejections/drand-34606952.json",
+   "sha256": "3f2f3e2f66da33afb73b49f9a773133a840c446987ab38506c7169136230f75c"
+  },
+  {
+   "path": "signals/rejections/drand-34614152.json",
+   "sha256": "b23a48d8e9fdfe2e5f81699ff435c103531d5b89e18e1998d8ba8f6ed14c4e43"
+  },
+  {
+   "path": "signals/rejections/drand-34621352.json",
+   "sha256": "3f0159d6ff97ced276c54a89b041bf26e7894e94c69dcf782784f6638256aa36"
+  },
+  {
+   "path": "signals/rejections/drand-34628552.json",
+   "sha256": "0d9e22c0b0f98349bacb18b90fc1ea23af4050faabaea3da855ef7ec85d4911b"
+  },
+  {
+   "path": "signals/rejections/nqsn-2026-12-07.json",
+   "sha256": "880d367b6db68f9329fb353c155a0776e4e1189fe9365ffdbb65166bd1ca3699"
+  },
+  {
+   "path": "state/EVALUES.json",
+   "sha256": "d6d8754215a5390a6e7661770992e1f081e213dd116e8ef1e4458dcbd2e54383"
+  },
+  {
+   "path": "state/SCHEDULE.json",
+   "sha256": "c48a9db6089c1d565708df601abd654e4c58784effb6f0b761c1f0abd23ede1d"
+  }
+ ],
+ "schema": "asi-receiver.v6/merkle",
+ "seq": 1,
+ "tsr": null
+}
