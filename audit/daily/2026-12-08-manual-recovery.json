@@ -1,0 +1,76 @@
+{
+  "kind": "manual engineering recovery test; not formal scheduled observation",
+  "day": "2026-12-07",
+  "scheduled_run": {
+    "id": "5b0d605e-9644-8320-92e4-98bfd20bb408",
+    "started_at": "2026-12-08T00:30:05.975780Z",
+    "completed_at": "2026-12-08T00:30:21.421471Z",
+    "service_status": "completed",
+    "experiment_status": "incomplete",
+    "cause_of_early_return": "unknown; no internal trace available"
+  },
+  "source": {
+    "latest": "https://quantum-entropy.sg/beacon/2.0/pulse/last",
+    "latest_id": 711314,
+    "day_link": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/710606",
+    "previous_link": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/710605",
+    "method": "web HTML retrieval via Day then Previous links"
+  },
+  "pulse": {
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/710606",
+    "chainIndex": 1,
+    "pulseIndex": 710606,
+    "timeStamp": "2026-12-07T16:00:00.000Z",
+    "statusCode": 0,
+    "localRandomValue": "167cab3c9fd61eb7927cc1409e50dc044afe5ee2987117ad8b399395c1e13585bb59c4d7bbceb6e143df44eb33e84122d4777da96f8e22d00ae1701cf1d7cf52"
+  },
+  "previous": {
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/710605",
+    "chainIndex": 1,
+    "pulseIndex": 710605,
+    "timeStamp": "2026-12-07T15:59:00.000Z",
+    "statusCode": 0,
+    "precommitmentValue": "12cdc737ccd8efe8e5998703807bf70a6fd93b6c9bb12d2e5986e4f42557a73b8b55cae0af9dbcebc32dfe9260f6787bd18e0ebccad03a9212665a9b71fbd4cb"
+  },
+  "checked_at": "2026-12-08T04:34:46.668Z",
+  "v4": {
+    "protocol": "18e79ea8865571f332706887fbc720b770e6f1de",
+    "code": "5ff48b85ca37d4410c2211f254485dcc6b4e56e3",
+    "code_blob_sha": "2f33718085c58ba609a52c0f9e4c7d1768848b43",
+    "validate": true,
+    "chain_index_match": true,
+    "pulse_index_adjacent": true,
+    "time_difference_ms": 60000,
+    "computed_sha512": "12cdc737ccd8efe8e5998703807bf70a6fd93b6c9bb12d2e5986e4f42557a73b8b55cae0af9dbcebc32dfe9260f6787bd18e0ebccad03a9212665a9b71fbd4cb",
+    "precommitment_match": true,
+    "engines": [
+      "Python hashlib",
+      "Node v22.16.0 crypto"
+    ]
+  },
+  "v5": {
+    "protocol": "112fdd1cc719a0405d22e689d47b545cda7df7a8",
+    "code": "2f46b199d758425211aae4e0566988ad958f9382",
+    "code_blob_sha": "18efb20c41fe4d269287d4162fd10f5e136b22c6",
+    "selftest": 603,
+    "decode": {
+      "accepted": false,
+      "reason": "uncorrectable"
+    }
+  },
+  "blockers": {
+    "direct_code_network": "curl (6) Could not resolve host: quantum-entropy.sg",
+    "workaround": "web HTML retrieval, transfer exact fields to offline Node/Python, then GitHub connector write/read",
+    "missing_files_checked": [
+      "v4/observations/2026-12-05.json",
+      "v4/observations/2026-12-06.json",
+      "v4/observations/2026-12-07.json",
+      "v5/frames/2026-12-07.json"
+    ],
+    "missing_file_result": "GitHub API 404",
+    "formal_registration": "manual engineering test outside scheduled run; not counted; do not backdate"
+  },
+  "signature_verified": false,
+  "independent_timestamp_verified": false,
+  "acceptance": "not achieved; A/B/D/E outstanding, C partial; F unproven"
+}
