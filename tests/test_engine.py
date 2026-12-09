@@ -87,7 +87,12 @@ def _build_signed_tsr(
         tsa._der_oid(tsa._OID_MESSAGE_DIGEST),
         tsa._der_set(tsa._der_octets(tst_digest)),
     )
-    attrs_body = attr_ct + attr_md
+    cert_sha256 = hashlib.sha256(tsa_der).digest()
+    attr_sc2 = tsa._der_seq(
+        tsa._der_oid(tsa._OID_SIGNING_CERTIFICATE_V2),
+        tsa._der_set(tsa._der_seq(tsa._der_seq(tsa._der_seq(tsa._der_octets(cert_sha256))))),
+    )
+    attrs_body = attr_ct + attr_md + attr_sc2
     signed_attrs_set = tsa._tlv(0x31, attrs_body)
     sig = tsa_key.sign(signed_attrs_set, padding.PKCS1v15(), hashes.SHA256())
 
@@ -255,6 +260,7 @@ class TestEngineStateMachine(unittest.TestCase):
     def test_all_7_streams_and_drand_ahead_of_delayed_nqsn_no_crash(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
+            _pin_test_beacon(root)
             drand_sample = json.loads((HERE / "fixtures" / "drand-quicknet-sample.json").read_text(encoding="utf-8"))
             d1, d2 = date(2026, 12, 10), date(2026, 12, 11)
             engine = ReceiverEngine(
@@ -343,6 +349,7 @@ class TestEngineStateMachine(unittest.TestCase):
     def test_target_timestamp_mismatch_is_rejected(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
+            _pin_test_beacon(root)
             target_iso = "2026-12-20T03:15:00Z"
             target_epoch = codec.iso_to_epoch_min(target_iso)
             target_rand = bytes.fromhex("ee" * 11 + "00" * 53)
@@ -417,6 +424,7 @@ class TestEngineStateMachine(unittest.TestCase):
     def test_missing_certificate_and_fabricated_frame_rejected(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
+            _pin_test_beacon(root)
             d = date(2026,12,10)
             e = ReceiverEngine(root, nqsn_fetch=lambda day: _mock_nqsn_result(day, b"\x42"*64),
                                use_tsa=False, process_nist=False, process_drand=False)
@@ -468,6 +476,87 @@ class TestEngineStateMachine(unittest.TestCase):
         self.assertEqual(res["checks"]["freetsa_cms_fixture"], "ok")
         self.assertEqual(res["checks"]["nqsn_signed_fixtures"], "ok")
         self.assertEqual(len(cli.generate_vectors()), 7)
+
+
+
+    def test_untrusted_beacon_cert_rejected_in_ingest_and_verify(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            # Pin a different cert ID so _BEACON_ID is untrusted
+            tdir = root / "trust"
+            tdir.mkdir(parents=True, exist_ok=True)
+            (tdir / "roots.json").write_text(json.dumps({
+                "sources": {s: {"certificate": {"trusted_certificate_ids": ["aa" * 64]}} for s in ("nqsn", "nist")}
+            }), encoding="utf-8")
+
+            d = date(2026, 12, 10)
+            engine = ReceiverEngine(
+                root,
+                nqsn_fetch=lambda day: _mock_nqsn_result(day, b"\x11" * 64, pulse_idx=700010),
+                nist_fetch=lambda iso: _mock_nist_result(iso, b"\x22" * 64, pulse_idx=800010),
+                process_drand=False,
+                use_tsa=False,
+            )
+            rep = engine.run_cycle(days=[d], now=datetime(2026, 12, 11, 1, 0, tzinfo=timezone.utc))
+            self.assertEqual(rep["nqsn_slots"][0]["status"], "PENDING")
+            self.assertEqual(rep["nist_slots"][0]["status"], "PENDING")
+            self.assertFalse(engine.nqsn_slot_path(d).exists())
+            self.assertFalse(engine.nist_slot_path(d).exists())
+
+            runlog = [json.loads(line) for line in (root / "state" / "RUNLOG.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+            events = [r.get("event") for r in runlog]
+            self.assertIn("nqsn_untrusted_certificate", events)
+            self.assertIn("nist_untrusted_certificate", events)
+
+            # Even if an unpinned record is manually placed in archive/, verify() must reject it
+            bad_rec = {
+                "schema": "asi-receiver.v6/archive",
+                "source": "nqsn",
+                "status": "VERIFIED",
+                "day": d.isoformat(),
+                "fetched_utc": "2026-12-11T01:00:00.000Z",
+                **_mock_nqsn_result(d, b"\x11" * 64, pulse_idx=700010),
+            }
+            engine.nqsn_slot_path(d).parent.mkdir(parents=True, exist_ok=True)
+            engine.nqsn_slot_path(d).write_text(json.dumps(bad_rec), encoding="utf-8")
+            vrep = engine.verify()
+            self.assertFalse(vrep["ok"])
+            self.assertTrue(any("invalid pulse signature" in err for err in vrep["errors"]))
+
+    def test_nist_unverified_logs_warning_and_runlog_includes_nist_slots(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _pin_test_beacon(root)
+            d = date(2026, 12, 10)
+
+            def unverified_nist(_iso):
+                return {
+                    "source": "nist",
+                    "verified": False,
+                    "verification": {"verified": False, "certificate_available": False, "reason": "HTTP 503 for cert"},
+                    "pair_check": None,
+                }
+
+            engine = ReceiverEngine(
+                root,
+                nqsn_fetch=lambda day: _mock_nqsn_result(day, b"\x42" * 64, pulse_idx=700010),
+                nist_fetch=unverified_nist,
+                process_nist=True,
+                process_drand=False,
+                use_tsa=False,
+            )
+            rep = engine.run_cycle(days=[d], now=datetime(2026, 12, 11, 1, 0, tzinfo=timezone.utc))
+            self.assertEqual(rep["nist_slots"][0]["status"], "PENDING")
+            self.assertEqual(rep["nist_slots"][0]["detail"], "HTTP 503 for cert")
+
+            runlog = [json.loads(line) for line in (root / "state" / "RUNLOG.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+            warn_events = [r for r in runlog if r.get("event") == "nist_pulse_unverified"]
+            self.assertEqual(len(warn_events), 1)
+            self.assertEqual(warn_events[0]["verification"]["reason"], "HTTP 503 for cert")
+            cycle_events = [r for r in runlog if r.get("event") == "run_cycle"]
+            self.assertEqual(len(cycle_events), 1)
+            self.assertIn("nist_slots", cycle_events[0]["report"])
+            self.assertEqual(cycle_events[0]["report"]["nist_slots"][0]["status"], "PENDING")
 
 
 if __name__ == "__main__":

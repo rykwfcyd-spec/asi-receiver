@@ -17,8 +17,10 @@ All payloads are handled as inert hex data; nothing is executed.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from datetime import datetime, timezone
+from pathlib import Path
 
 try:
     from cryptography import x509
@@ -106,12 +108,44 @@ def message(p, expected_host: str | None = None):
     ])
 
 
-def verify_beacon20_pulse(pulse, cert_pem, expected_host, trusted_cert_ids=()) -> dict:
+def load_trusted_cert_ids(repo_root: Path | str | None = None) -> dict[str, frozenset[str]]:
+    """Load pinned Beacon 2.0 certificate SHA-512 IDs per source from trust/roots.json."""
+    root = Path(repo_root) if repo_root is not None else Path(__file__).resolve().parents[2]
+    policy = root / "trust" / "roots.json"
+    out: dict[str, frozenset[str]] = {"nqsn": frozenset(), "nist": frozenset()}
+    if not policy.is_file():
+        return out
+    try:
+        data = json.loads(policy.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return out
+    sources = data.get("sources") or {}
+    for src in ("nqsn", "nist"):
+        cfg = (sources.get(src) or {}).get("certificate") or {}
+        pins: set[str] = set()
+        for cid in cfg.get("trusted_certificate_ids") or ():
+            if isinstance(cid, str) and cid.strip():
+                pins.add(cid.strip().lower())
+        single = cfg.get("certificate_id_sha512_of_pem")
+        if isinstance(single, str) and single.strip():
+            pins.add(single.strip().lower())
+        out[src] = frozenset(pins)
+    return out
+
+
+def verify_beacon20_pulse(
+    pulse,
+    cert_pem,
+    expected_host,
+    trusted_cert_ids=(),
+    *,
+    require_trusted_cert: bool = True,
+) -> dict:
     """Verify one Beacon 2.0 pulse against a PEM certificate.
 
     expected_host must be 'quantum-entropy.sg' (nqsn) or 'beacon.nist.gov' (nist);
-    the pulse uri is checked against it.  Returns the same result dict shape as
-    audit/auth.py:verify plus 'certificate_sha512'.
+    the pulse uri is checked against it.  When require_trusted_cert=True (default),
+    the certificate's SHA-512 ID must also be present in trusted_cert_ids.
     """
     _require_crypto()
     if expected_host not in ("quantum-entropy.sg", "beacon.nist.gov"):
@@ -120,7 +154,7 @@ def verify_beacon20_pulse(pulse, cert_pem, expected_host, trusted_cert_ids=()) -
         cert_pem = cert_pem.encode("ascii")
     m = message(pulse, expected_host)
     cert = x509.load_pem_x509_certificate(cert_pem)
-    cert_id = hashlib.sha512(cert_pem).hexdigest()
+    cert_id = hashlib.sha512(cert_pem).hexdigest().lower()
     key = cert.public_key()
     if not isinstance(key, rsa.RSAPublicKey) or key.key_size < 2048:
         raise ValueError("unsupported key")
@@ -134,14 +168,22 @@ def verify_beacon20_pulse(pulse, cert_pem, expected_host, trusted_cert_ids=()) -
     out_ok = hashlib.sha512(m + sig).digest() == raw(pulse["outputValue"], 64)
     pem_ok = cert_id == pulse["certificateId"].lower()
     time_ok = cert.not_valid_before_utc <= when <= cert.not_valid_after_utc
+    trusted_set = {str(cid).strip().lower() for cid in (trusted_cert_ids or ()) if cid}
+    trusted_ok = bool(trusted_set) and (cert_id in trusted_set)
     return {
         "signature_math_valid": signed,
         "output_hash_valid": out_ok,
         "certificate_pem_hash_valid": pem_ok,
         "certificate_time_valid": time_ok,
-        "certificate_explicitly_trusted": cert_id in trusted_cert_ids,
+        "certificate_explicitly_trusted": trusted_ok,
         "certificate_sha512": cert_id,
-        "verified": signed and out_ok and pem_ok and time_ok,
+        "verified": bool(
+            signed
+            and out_ok
+            and pem_ok
+            and time_ok
+            and (trusted_ok if require_trusted_cert else True)
+        ),
     }
 
 

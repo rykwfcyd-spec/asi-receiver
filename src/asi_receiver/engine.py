@@ -34,6 +34,7 @@ from pathlib import Path
 
 from . import codec, crypto, evalue, rs, tsa
 from .ingest import (
+    IngestError,
     TransientFetchError,
     PermanentFetchError,
     fetch_drand_round,
@@ -234,13 +235,30 @@ class ReceiverEngine:
         res = None
         try:
             res = self.nqsn_fetch(day)
-        except (TransientFetchError, PermanentFetchError) as exc:
+        except (TransientFetchError, PermanentFetchError, IngestError) as exc:
             fetch_error = exc
             self._log("warning" if isinstance(exc, TransientFetchError) else "error",
                       "nqsn_fetch_failed", day=day.isoformat(),
                       error=str(exc), transient=isinstance(exc, TransientFetchError))
 
         now = max(now, _utc(self.now_fn())) if self._live_clock else now
+        if now < deadline and res is not None:
+            if res.get("verified") and not self._source_key_pinned("nqsn", res):
+                self._log(
+                    "error",
+                    "nqsn_untrusted_certificate",
+                    day=day.isoformat(),
+                    certificate_id=(res.get("pulse") or {}).get("certificateId"),
+                )
+                res = None
+            elif not res.get("verified"):
+                self._log(
+                    "warning",
+                    "nqsn_pulse_unverified",
+                    day=day.isoformat(),
+                    verification=res.get("verification"),
+                    pair_check=res.get("pair_check"),
+                )
         if now < deadline and res is not None and res.get("verified"):
             rec = {
                 "schema": f"{SCHEMA}/archive",
@@ -264,8 +282,15 @@ class ReceiverEngine:
         # Not verified (fetch error or unverified response).
         if now < deadline:
             # Transient or incomplete before the hard deadline -> stay PENDING.
-            return {"day": day.isoformat(), "status": "PENDING",
-                    "reason": "fetch_error" if fetch_error else "unverified"}
+            out = {"day": day.isoformat(), "status": "PENDING",
+                   "reason": "fetch_error" if fetch_error else "unverified"}
+            if fetch_error is not None:
+                out["detail"] = str(fetch_error)
+            elif res is not None:
+                reason = (res.get("verification") or {}).get("reason")
+                if reason:
+                    out["detail"] = reason
+            return out
 
         rec = {
             "schema": f"{SCHEMA}/archive",
@@ -316,39 +341,70 @@ class ReceiverEngine:
         res = None
         try:
             res = self.nist_fetch(target_iso)
-        except (TransientFetchError, PermanentFetchError) as exc:
+        except (TransientFetchError, PermanentFetchError, IngestError) as exc:
             fetch_error = exc
             self._log("warning" if isinstance(exc, TransientFetchError) else "error",
                       "nist_fetch_failed", day=day.isoformat(),
                       error=str(exc), transient=isinstance(exc, TransientFetchError))
 
         now = max(now, _utc(self.now_fn())) if self._live_clock else now
-        if now < deadline and res is not None and res.get("verified"):
-            pulse = res["pulse"]
-            if _parse_iso(pulse["timeStamp"]) != _parse_iso(target_iso):
-                res = None
+        if now < deadline and res is not None:
+            if res.get("verified"):
+                pulse = res["pulse"]
+                if _parse_iso(pulse["timeStamp"]) != _parse_iso(target_iso):
+                    self._log(
+                        "warning",
+                        "nist_timestamp_mismatch",
+                        day=day.isoformat(),
+                        got=pulse.get("timeStamp"),
+                        expected=target_iso,
+                    )
+                    res = None
+                elif not self._source_key_pinned("nist", res):
+                    self._log(
+                        "error",
+                        "nist_untrusted_certificate",
+                        day=day.isoformat(),
+                        certificate_id=pulse.get("certificateId"),
+                    )
+                    res = None
+                else:
+                    rec = {
+                        "schema": f"{SCHEMA}/archive",
+                        "source": "nist",
+                        "status": "VERIFIED",
+                        "day": day.isoformat(),
+                        "anchor_timeStamp": target_iso,
+                        "pulse": pulse,
+                        "previous": res.get("previous"),
+                        "certificate_pem": res.get("certificate_pem"),
+                        "previous_certificate_pem": res.get("previous_certificate_pem"),
+                        "verification": res.get("verification"),
+                        "pair_check": res.get("pair_check"),
+                        "fetched_utc": iso_z(now),
+                    }
+                    self._write_new(vpath, rec)
+                    return {"day": day.isoformat(), "status": "VERIFIED",
+                            "file": str(vpath.relative_to(self.root))}
             else:
-                rec = {
-                    "schema": f"{SCHEMA}/archive",
-                    "source": "nist",
-                    "status": "VERIFIED",
-                    "day": day.isoformat(),
-                    "anchor_timeStamp": target_iso,
-                    "pulse": pulse,
-                    "previous": res.get("previous"),
-                    "certificate_pem": res.get("certificate_pem"),
-                "previous_certificate_pem": res.get("previous_certificate_pem"),
-                    "verification": res.get("verification"),
-                    "pair_check": res.get("pair_check"),
-                    "fetched_utc": iso_z(now),
-                }
-                self._write_new(vpath, rec)
-                return {"day": day.isoformat(), "status": "VERIFIED",
-                        "file": str(vpath.relative_to(self.root))}
+                self._log(
+                    "warning",
+                    "nist_pulse_unverified",
+                    day=day.isoformat(),
+                    verification=res.get("verification"),
+                    pair_check=res.get("pair_check"),
+                )
 
         if now < deadline:
-            return {"day": day.isoformat(), "status": "PENDING",
-                    "reason": "fetch_error" if fetch_error else "unverified"}
+            out = {"day": day.isoformat(), "status": "PENDING",
+                   "reason": "fetch_error" if fetch_error else "unverified"}
+            if fetch_error is not None:
+                out["detail"] = str(fetch_error)
+            elif res is not None:
+                reason = (res.get("verification") or {}).get("reason")
+                if reason:
+                    out["detail"] = reason
+            return out
 
         rec = {
             "schema": f"{SCHEMA}/archive",
@@ -1349,7 +1405,7 @@ class ReceiverEngine:
         path.parent.mkdir(parents=True, exist_ok=True)
         lines = [json.dumps(rec, sort_keys=True) for rec in self._log_lines]
         summary = {k: report[k] for k in
-                   ("run_utc", "nqsn_slots", "drand", "frames",
+                   ("run_utc", "nqsn_slots", "nist_slots", "drand", "frames",
                     "foresight_new", "foresight_resolved", "streams", "keys",
                     "ledger", "ack") if k in report}
         lines.append(json.dumps({"level": "info", "event": "run_cycle",
@@ -1379,18 +1435,19 @@ class ReceiverEngine:
         return {"committed": True, "commit": head.stdout.strip()}
 
     # ============================================================ verify()
+    def _trusted_cert_ids(self, source: str) -> frozenset[str]:
+        return crypto.load_trusted_cert_ids(self.root).get(source, frozenset())
+
     def _source_key_pinned(self, source, evidence):
         if source == "drand":
             return True  # verify_drand_pulse uses compiled quicknet group key
-        policy = self._p("trust", "roots.json")
-        if not policy.exists():
+        pins = self._trusted_cert_ids(source)
+        if not pins:
             return False
-        cfg = self._read_json(policy)["sources"].get(source, {}).get("certificate", {})
-        pins = cfg.get("trusted_certificate_ids", [])
-        if cfg.get("certificate_id_sha512_of_pem"):
-            pins = list(pins) + [cfg["certificate_id_sha512_of_pem"]]
-        pulse, prev = evidence.get("pulse", {}), evidence.get("previous") or {}
-        return pulse.get("certificateId") in pins and prev.get("certificateId") in pins
+        pulse, prev = evidence.get("pulse") or {}, evidence.get("previous") or {}
+        p_id = (pulse.get("certificateId") or "").strip().lower()
+        prev_id = (prev.get("certificateId") or "").strip().lower()
+        return bool(p_id and prev_id and p_id in pins and prev_id in pins)
 
     def _verify_pulse_evidence(self, source, evidence, expected_time):
         pulse = evidence["pulse"]
@@ -1400,14 +1457,15 @@ class ReceiverEngine:
             actual = _parse_iso(crypto.drand_time_for_round(pulse["round"]))
         elif source in ("nqsn", "nist"):
             host = NQSN_HOST if source == "nqsn" else "beacon.nist.gov"
+            trusted_ids = self._trusted_cert_ids(source)
             cert = evidence.get("certificate_pem")
             prev = evidence.get("previous")
             if not cert or not prev:
                 raise EngineError("missing signed pulse or predecessor evidence")
-            if not crypto.verify_beacon20_pulse(pulse, cert, host).get("verified"):
+            if not crypto.verify_beacon20_pulse(pulse, cert, host, trusted_cert_ids=trusted_ids).get("verified"):
                 raise EngineError("invalid pulse signature")
             prev_cert = evidence.get("previous_certificate_pem") or cert
-            if not crypto.verify_beacon20_pulse(prev, prev_cert, host).get("verified"):
+            if not crypto.verify_beacon20_pulse(prev, prev_cert, host, trusted_cert_ids=trusted_ids).get("verified"):
                 raise EngineError("invalid predecessor signature")
             if not all(crypto.verify_beacon20_pair(pulse, prev, host).values()):
                 raise EngineError("invalid predecessor chain")
@@ -1460,7 +1518,9 @@ class ReceiverEngine:
                         raise EngineError("archive registration outside window")
                     cert = rec.get("certificate_pem")
                     if cert:
-                        res = crypto.verify_beacon20_pulse(pulse, cert, host)
+                        res = crypto.verify_beacon20_pulse(
+                            pulse, cert, host, trusted_cert_ids=self._trusted_cert_ids(source)
+                        )
                         if not res.get("verified"):
                             raise EngineError(f"{path}: {source} pulse signature re-verification failed")
                     prev = rec.get("previous")

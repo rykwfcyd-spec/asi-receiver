@@ -166,7 +166,7 @@ def run_selftest(repo_root: Path) -> dict:
     if f12.is_file() and f13.is_file():
         p12 = json.loads(f12.read_text(encoding="utf-8"))["pulse"]
         d13 = json.loads(f13.read_text(encoding="utf-8"))
-        v = crypto.verify_beacon20_pulse(d13["pulse"], d13["certificate_pem"], "quantum-entropy.sg")
+        v = crypto.verify_beacon20_pulse(d13["pulse"], d13["certificate_pem"], "quantum-entropy.sg", trusted_cert_ids=crypto.load_trusted_cert_ids(repo_root)["nqsn"])
         pair = crypto.verify_beacon20_pair(d13["pulse"], p12, "quantum-entropy.sg")
         assert v["verified"] and all(pair.values())
         checks["nqsn_signed_fixtures"] = "ok"
