@@ -20,11 +20,14 @@ Error taxonomy (consumed by ``engine.py``):
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import urllib.error
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
 from html.parser import HTMLParser
+from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
 from . import crypto
@@ -144,11 +147,31 @@ def _pulse_time_ms(pulse: dict) -> int:
 # ------------------------------------------------------------------ NQSN
 
 
+_CERT_ID_RE = re.compile(r"[0-9a-fA-F]{128}")
+
+
+def _validate_cert_id(certificate_id: str) -> str:
+    if not isinstance(certificate_id, str) or not _CERT_ID_RE.fullmatch(certificate_id):
+        raise PermanentFetchError(f"invalid certificateId {certificate_id!r}")
+    return certificate_id.lower()
+
+
+def _load_local_nist_cert(cert_id: str) -> str | None:
+    """Optional local PEM fallback under trust/nist/<cert_id>.pem verified by SHA-512."""
+    cid = _validate_cert_id(cert_id)
+    local_path = Path(__file__).resolve().parents[2] / "trust" / "nist" / f"{cid}.pem"
+    if not local_path.is_file():
+        return None
+    pem = local_path.read_text(encoding="utf-8")
+    if hashlib.sha512(pem.encode("ascii")).hexdigest().lower() != cid:
+        return None
+    return pem
+
+
 def fetch_nqsn_certificate(certificate_id: str) -> str:
     """Fetch the beacon certificate PEM for ``certificate_id``."""
-    if not certificate_id or len(certificate_id) < 16:
-        raise PermanentFetchError(f"invalid certificateId {certificate_id!r}")
-    return _get(f"{NQSN_CERT_BASE}/{certificate_id}").decode("utf-8")
+    cid = _validate_cert_id(certificate_id)
+    return _get(f"{NQSN_CERT_BASE}/{cid}").decode("utf-8")
 
 
 def _unwrap_pulse(obj):
@@ -172,7 +195,7 @@ def _reference_url(ref: dict, expected_host: str) -> str:
     return uri
 
 
-def fetch_nqsn_time(target_iso: str, max_day_hops: int = 10) -> dict:
+def fetch_nqsn_time(target_iso: str, max_day_hops: int = 10, *, trusted_cert_ids=None) -> dict:
     """Fetch and cryptographically verify the NQSN pulse at exact UTC minute ``target_iso``."""
     target_ms = _iso_to_ms(target_iso)
     target_dt = datetime.fromtimestamp(target_ms / 1000.0, tz=timezone.utc)
@@ -215,12 +238,24 @@ def fetch_nqsn_time(target_iso: str, max_day_hops: int = 10) -> dict:
     if prev_ref is None:
         raise PermanentFetchError("pulse has no Previous reference")
     previous = _unwrap_pulse(get_json(_reference_url(prev_ref, NQSN_HOST)))
-    cert_pem = fetch_nqsn_certificate(pulse["certificateId"])
-
-    previous_cert_pem = cert_pem if previous["certificateId"] == pulse["certificateId"] else fetch_nqsn_certificate(previous["certificateId"])
-    verif = crypto.verify_beacon20_pulse(pulse, cert_pem, NQSN_HOST)
-    previous_verif = crypto.verify_beacon20_pulse(previous, previous_cert_pem, NQSN_HOST)
-    pair = crypto.verify_beacon20_pair(pulse, previous, NQSN_HOST)
+    if trusted_cert_ids is None:
+        trusted_cert_ids = crypto.load_trusted_cert_ids().get("nqsn", frozenset())
+    try:
+        cert_pem = fetch_nqsn_certificate(pulse["certificateId"])
+        previous_cert_pem = (
+            cert_pem
+            if previous["certificateId"] == pulse["certificateId"]
+            else fetch_nqsn_certificate(previous["certificateId"])
+        )
+        verif = crypto.verify_beacon20_pulse(
+            pulse, cert_pem, NQSN_HOST, trusted_cert_ids=trusted_cert_ids
+        )
+        previous_verif = crypto.verify_beacon20_pulse(
+            previous, previous_cert_pem, NQSN_HOST, trusted_cert_ids=trusted_cert_ids
+        )
+        pair = crypto.verify_beacon20_pair(pulse, previous, NQSN_HOST)
+    except (KeyError, ValueError, TypeError) as exc:
+        raise PermanentFetchError(f"NQSN pulse structural/crypto error: {exc}") from exc
     verified = (
         bool(verif.get("verified")) and bool(previous_verif.get("verified"))
         and bool(pair.get("previous_link_valid"))
@@ -253,12 +288,12 @@ def fetch_nqsn_anchor(day_utc: date, max_day_hops: int = 10) -> dict:
 # ------------------------------------------------------------------ NIST
 
 
-def fetch_nist_time(target_iso: str) -> dict:
+def fetch_nist_time(target_iso: str, *, trusted_cert_ids=None) -> dict:
     """Fetch the NIST beacon pulse at ``target_iso`` (ISO-8601, minute precision).
 
-    Also fetches the predecessor pulse and, when reachable, the beacon
-    certificate; validates structural fields via ``crypto.message`` and
-    the RSA signature when a certificate is available.
+    Also fetches the predecessor pulse and the beacon certificate (with local
+    pinned fallback); validates structural fields via ``crypto.message``,
+    certificate pinning against ``trust/roots.json``, and RSA signatures.
     """
     ms = _iso_to_ms(target_iso)
     url = f"{NIST_BASE}/beacon/2.0/pulse/time/{ms}"
@@ -267,41 +302,102 @@ def fetch_nist_time(target_iso: str) -> dict:
         raise PermanentFetchError("nist pulse/time did not return a pulse object")
 
     # Strict exact-timestamp enforcement (never accept a stale or nearby pulse)
-    if _pulse_time_ms(pulse) != ms:
+    try:
+        pulse_ms = _pulse_time_ms(pulse)
+    except (KeyError, ValueError, TypeError) as exc:
+        raise PermanentFetchError(f"NIST pulse invalid timeStamp: {exc}") from exc
+    if pulse_ms != ms:
         raise TransientFetchError(
             f"NIST timestamp mismatch: got {pulse.get('timeStamp')!r}, expected {target_iso!r}"
         )
 
     # Structural validation (version/cipher/period/references/uri/timestamp).
-    crypto.message(pulse, NIST_HOST)
+    try:
+        crypto.message(pulse, NIST_HOST)
+    except (KeyError, ValueError, TypeError) as exc:
+        raise PermanentFetchError(f"NIST pulse structural error: {exc}") from exc
+
+    if trusted_cert_ids is None:
+        trusted_cert_ids = crypto.load_trusted_cert_ids().get("nist", frozenset())
 
     previous = None
+    prev_fetch_error = None
     prev_ref = _find_ref(pulse, "previous")
     if prev_ref is not None:
         try:
             previous = _unwrap_pulse(get_json(_reference_url(prev_ref, NIST_HOST)))
-        except IngestError:
+        except IngestError as exc:
             previous = None
+            prev_fetch_error = str(exc)
+    else:
+        prev_fetch_error = "missing_previous_reference"
 
     cert_pem = None
+    cert_fetch_error = None
     cert_id = pulse.get("certificateId")
     if cert_id:
         try:
-            cert_pem = _get(f"{NIST_BASE}/beacon/2.0/certificate/{cert_id}").decode("utf-8")
-        except IngestError:
-            cert_pem = None  # NIST cert not pre-pinned; verify when observable
+            cid = _validate_cert_id(cert_id)
+            try:
+                cert_pem = _get(f"{NIST_BASE}/beacon/2.0/certificate/{cid}").decode("utf-8")
+            except IngestError as exc:
+                cert_fetch_error = str(exc)
+                cert_pem = _load_local_nist_cert(cid)
+        except PermanentFetchError as exc:
+            cert_fetch_error = str(exc)
+            cert_pem = None
+    else:
+        cert_fetch_error = "missing_certificate_id"
 
-    verif = {"verified": False, "certificate_available": False}
-    previous_verif = {"verified": False}
+    verif = {
+        "verified": False,
+        "certificate_available": False,
+        "reason": cert_fetch_error or "certificate_unavailable",
+    }
+    previous_verif = {
+        "verified": False,
+        "reason": prev_fetch_error or "previous_pulse_unavailable",
+    }
     previous_cert_pem = None
     pair = None
     if cert_pem is not None:
-        verif = crypto.verify_beacon20_pulse(pulse, cert_pem, NIST_HOST)
-        if previous is not None:
-            previous_cert_pem = cert_pem if previous["certificateId"] == pulse["certificateId"] else _get(f"{NIST_BASE}/beacon/2.0/certificate/{previous['certificateId']}").decode("utf-8")
-            previous_verif = crypto.verify_beacon20_pulse(previous, previous_cert_pem, NIST_HOST)
-            pair = crypto.verify_beacon20_pair(pulse, previous, NIST_HOST)
-    verified = bool(verif.get("verified") and previous_verif.get("verified") and pair and all(pair.values()))
+        try:
+            verif = crypto.verify_beacon20_pulse(
+                pulse, cert_pem, NIST_HOST, trusted_cert_ids=trusted_cert_ids
+            )
+            if previous is not None:
+                prev_cid = _validate_cert_id(previous["certificateId"])
+                if prev_cid == _validate_cert_id(pulse["certificateId"]):
+                    previous_cert_pem = cert_pem
+                else:
+                    try:
+                        previous_cert_pem = _get(
+                            f"{NIST_BASE}/beacon/2.0/certificate/{prev_cid}"
+                        ).decode("utf-8")
+                    except IngestError as exc:
+                        previous_cert_pem = _load_local_nist_cert(prev_cid)
+                        if previous_cert_pem is None:
+                            previous_verif = {
+                                "verified": False,
+                                "certificate_available": False,
+                                "reason": str(exc),
+                            }
+                if previous_cert_pem is not None:
+                    previous_verif = crypto.verify_beacon20_pulse(
+                        previous,
+                        previous_cert_pem,
+                        NIST_HOST,
+                        trusted_cert_ids=trusted_cert_ids,
+                    )
+                    pair = crypto.verify_beacon20_pair(pulse, previous, NIST_HOST)
+        except (KeyError, ValueError, TypeError) as exc:
+            raise PermanentFetchError(f"NIST pulse structural/crypto error: {exc}") from exc
+    verified = bool(
+        verif.get("verified")
+        and previous_verif.get("verified")
+        and pair
+        and all(pair.values())
+    )
 
     return {
         "source": "nist",

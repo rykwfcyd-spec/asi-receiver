@@ -318,13 +318,36 @@ class TestCryptoNQSN(unittest.TestCase):
 
     def test_single_pulse_verifies(self):
         res = crypto.verify_beacon20_pulse(
-            self.pulse, self.cert_pem, "quantum-entropy.sg")
+            self.pulse,
+            self.cert_pem,
+            "quantum-entropy.sg",
+            trusted_cert_ids=[self.pulse["certificateId"]],
+        )
         self.assertTrue(res["signature_math_valid"])
         self.assertTrue(res["output_hash_valid"])
         self.assertTrue(res["certificate_pem_hash_valid"])
+        self.assertTrue(res["certificate_explicitly_trusted"])
         self.assertTrue(res["verified"])
         self.assertEqual(res["certificate_sha512"],
                          self.pulse["certificateId"])
+
+    def test_untrusted_cert_rejected_by_default(self):
+        res = crypto.verify_beacon20_pulse(
+            self.pulse, self.cert_pem, "quantum-entropy.sg")
+        self.assertTrue(res["signature_math_valid"])
+        self.assertFalse(res["certificate_explicitly_trusted"])
+        self.assertFalse(res["verified"])
+
+    def test_self_signed_cert_rejected_with_pinned_ids(self):
+        res = crypto.verify_beacon20_pulse(
+            self.pulse,
+            self.cert_pem,
+            "quantum-entropy.sg",
+            trusted_cert_ids=["ff" * 64],
+        )
+        self.assertTrue(res["signature_math_valid"])
+        self.assertFalse(res["certificate_explicitly_trusted"])
+        self.assertFalse(res["verified"])
 
     def test_pair_verifies(self):
         res = crypto.verify_beacon20_pair(
@@ -692,6 +715,138 @@ class TestTSA(unittest.TestCase):
             r2 = tsa.compute_data_merkle_root(root)
             self.assertEqual(r1["data_merkle_root"], r2["data_merkle_root"])
             self.assertEqual(r1["leaf_count"], 1)
+
+
+
+    def test_parse_tsr_extracts_nonce(self):
+        tst = tsa._der_seq(
+            tsa._der_int(1),
+            tsa._der_oid("2a0304"),
+            tsa._der_seq(
+                tsa._der_seq(tsa._der_oid(tsa._OID_SHA256), tsa._der_null()),
+                tsa._der_octets(b"\x22" * 32),
+            ),
+            tsa._der_int(42),
+            tsa._tlv(0x18, b"20261209000000Z"),
+            tsa._der_seq(tsa._der_int(1)),
+            tsa._der_int(123456789012345),
+        )
+        encap = tsa._der_seq(tsa._der_oid(tsa._OID_TST_INFO), tsa._tlv(0xA0, tsa._der_octets(tst)))
+        sd = tsa._der_seq(tsa._der_int(3), tsa._der_set(), encap, tsa._der_set())
+        tsr = tsa._der_seq(tsa._der_seq(tsa._der_int(0)), tsa._der_seq(tsa._der_oid(tsa._OID_SIGNED_DATA), tsa._tlv(0xA0, sd)))
+        parsed = tsa.parse_tsr(tsr)
+        self.assertEqual(parsed["nonce"], 123456789012345)
+
+    def test_verify_tsr_crypto_rejects_malformed_der_without_crashing(self):
+        for bad in (b"", b"\x30\x03\x02\x01\x00", b"\x30\x80", b"not-der-at-all"):
+            res = tsa.verify_tsr_crypto(bad, [])
+            self.assertFalse(res["crypto_verified"])
+            self.assertIsNotNone(res["reason"])
+
+    def test_verify_tsr_crypto_rejects_sha1_and_missing_signing_cert(self):
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import padding, rsa
+        from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+        from datetime import datetime, timedelta, timezone
+
+        ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "TSA Root")])
+        now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        ca_cert = (
+            x509.CertificateBuilder()
+            .subject_name(ca_name).issuer_name(ca_name)
+            .public_key(ca_key.public_key()).serial_number(1)
+            .not_valid_before(now).not_valid_after(now + timedelta(days=3650))
+            .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+            .sign(ca_key, hashes.SHA256())
+        )
+        tsa_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        tsa_cert = (
+            x509.CertificateBuilder()
+            .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "TSA")]))
+            .issuer_name(ca_name).public_key(tsa_key.public_key()).serial_number(2)
+            .not_valid_before(now).not_valid_after(now + timedelta(days=3650))
+            .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+            .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING]), critical=True)
+            .sign(ca_key, hashes.SHA256())
+        )
+        ca_pem = ca_cert.public_bytes(serialization.Encoding.PEM)
+        tsa_der = tsa_cert.public_bytes(serialization.Encoding.DER)
+
+        tst = tsa._der_seq(
+            tsa._der_int(1), tsa._der_oid("2a0304"),
+            tsa._der_seq(tsa._der_seq(tsa._der_oid(tsa._OID_SHA256), tsa._der_null()), tsa._der_octets(b"\x11" * 32)),
+            tsa._der_int(1), tsa._tlv(0x18, b"20261209000000Z"),
+        )
+        tst_sha256 = hashlib.sha256(tst).digest()
+        attr_ct = tsa._der_seq(tsa._der_oid(tsa._OID_CONTENT_TYPE), tsa._der_set(tsa._der_oid(tsa._OID_TST_INFO)))
+        attr_md = tsa._der_seq(tsa._der_oid(tsa._OID_MESSAGE_DIGEST), tsa._der_set(tsa._der_octets(tst_sha256)))
+        attrs_body = attr_ct + attr_md
+        sig = tsa_key.sign(tsa._tlv(0x31, attrs_body), padding.PKCS1v15(), hashes.SHA256())
+        sid = tsa._der_seq(tsa_cert.issuer.public_bytes(), tsa._der_int(tsa_cert.serial_number))
+        dig_sha256 = tsa._der_seq(tsa._der_oid(tsa._OID_SHA256), tsa._der_null())
+        sig_alg_sha256 = tsa._der_seq(tsa._der_oid("2a864886f70d01010b"), tsa._der_null())
+
+        def wrap_sd(dig_alg, sig_alg, body_attrs, s_bytes):
+            si = tsa._der_seq(tsa._der_int(1), sid, dig_alg, tsa._tlv(0xA0, body_attrs), sig_alg, tsa._der_octets(s_bytes))
+            encap = tsa._der_seq(tsa._der_oid(tsa._OID_TST_INFO), tsa._tlv(0xA0, tsa._der_octets(tst)))
+            sd = tsa._der_seq(tsa._der_int(3), tsa._der_set(dig_alg), encap, tsa._tlv(0xA0, tsa_der), tsa._der_set(si))
+            return tsa._der_seq(tsa._der_seq(tsa._der_int(0)), tsa._der_seq(tsa._der_oid(tsa._OID_SIGNED_DATA), tsa._tlv(0xA0, sd)))
+
+        # 1. Missing signingCertificateV2 -> rejected
+        res_missing_sc = tsa.verify_tsr_crypto(wrap_sd(dig_sha256, sig_alg_sha256, attrs_body, sig), [ca_pem])
+        self.assertFalse(res_missing_sc["crypto_verified"])
+        self.assertEqual(res_missing_sc["reason"], "missing_signing_certificate_attr")
+
+        # 2. Mismatched signingCertificateV2 hash -> rejected
+        bad_sc_attr = tsa._der_seq(
+            tsa._der_oid(tsa._OID_SIGNING_CERTIFICATE_V2),
+            tsa._der_set(tsa._der_seq(tsa._der_seq(tsa._der_seq(tsa._der_octets(b"\xaa" * 32))))),
+        )
+        bad_attrs = attrs_body + bad_sc_attr
+        bad_sig = tsa_key.sign(tsa._tlv(0x31, bad_attrs), padding.PKCS1v15(), hashes.SHA256())
+        res_bad_sc = tsa.verify_tsr_crypto(wrap_sd(dig_sha256, sig_alg_sha256, bad_attrs, bad_sig), [ca_pem])
+        self.assertFalse(res_bad_sc["crypto_verified"])
+        self.assertEqual(res_bad_sc["reason"], "signing_certificate_mismatch")
+
+        # 3. SHA-1 digestAlgorithm -> rejected
+        dig_sha1 = tsa._der_seq(tsa._der_oid(tsa._OID_SHA1), tsa._der_null())
+        res_sha1 = tsa.verify_tsr_crypto(wrap_sd(dig_sha1, sig_alg_sha256, bad_attrs, bad_sig), [ca_pem])
+        self.assertFalse(res_sha1["crypto_verified"])
+        self.assertEqual(res_sha1["reason"], "unsupported_digest_algorithm")
+
+        # 4. signatureAlgorithm mismatch (sha512WithRSAEncryption vs SHA-256 digest) -> rejected
+        sig_alg_sha512 = tsa._der_seq(tsa._der_oid("2a864886f70d01010d"), tsa._der_null())
+        res_alg_mismatch = tsa.verify_tsr_crypto(wrap_sd(dig_sha256, sig_alg_sha512, bad_attrs, bad_sig), [ca_pem])
+        self.assertFalse(res_alg_mismatch["crypto_verified"])
+        self.assertEqual(res_alg_mismatch["reason"], "signature_digest_algorithm_mismatch")
+
+
+class TestIngestErrors(unittest.TestCase):
+    def test_fetch_nqsn_certificate_rejects_path_injection(self):
+        from asi_receiver import ingest
+        with self.assertRaises(ingest.PermanentFetchError):
+            ingest.fetch_nqsn_certificate("../etc/passwd")
+
+    def test_fetch_nist_time_records_cert_fetch_error_reason(self):
+        from unittest.mock import patch
+        from asi_receiver import ingest
+
+        p13 = load_fixture("nqsn-703413.json")
+        pulse = dict(p13["pulse"])
+        pulse["uri"] = f"https://beacon.nist.gov/beacon/2.0/chain/{pulse['chainIndex']}/pulse/{pulse['pulseIndex']}"
+
+        def fake_get_json(url):
+            return {"pulse": pulse}
+
+        def fake_get(url):
+            raise ingest.TransientFetchError("NIST cert endpoint 503")
+
+        with patch.object(ingest, "get_json", side_effect=fake_get_json), patch.object(ingest, "_get", side_effect=fake_get):
+            res = ingest.fetch_nist_time(pulse["timeStamp"])
+        self.assertFalse(res["verified"])
+        self.assertIn("503", res["verification"]["reason"])
 
 
 if __name__ == "__main__":
