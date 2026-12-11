@@ -1,0 +1,10 @@
+{
+ "anchor_timeStamp": "2026-12-09T16:00:00.000Z",
+ "day": "2026-12-09",
+ "expired_utc": "2026-12-11T15:03:30.177Z",
+ "hard_deadline": "2026-12-11T00:00:00.000Z",
+ "reason": "registration_window_closed",
+ "schema": "asi-receiver.v6/archive",
+ "source": "nist",
+ "status": "EXPIRED_MISSING"
+}
