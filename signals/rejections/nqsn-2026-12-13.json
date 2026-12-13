@@ -1,0 +1,8 @@
+{
+ "profile": "RS-512",
+ "pulse_id": "2026-12-13",
+ "reason": "Chien search found 0 roots, locator degree 16",
+ "schema": "asi-receiver.v6/frame-rejection",
+ "source": "nqsn",
+ "wire_sha256": "6e64478b9225beebfab4e9e6337e64a2b54f442126942a420e3e98beff561db7"
+}
