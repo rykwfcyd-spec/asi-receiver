@@ -1,0 +1,23 @@
+{
+  "day": "2026-12-13",
+  "observation_commit": "d0594be867e45273c618784052bb05f809404621",
+  "observed_at": "2026-12-14T00:26:14.887Z",
+  "verified_at": "2026-12-14T00:26:14.887Z",
+  "pulse": {
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/719167",
+    "chainIndex": 1,
+    "pulseIndex": 719167,
+    "timeStamp": "2026-12-13T16:00:00.000Z",
+    "statusCode": 0,
+    "localRandomValue": "bf750f343da091811e40266dc83f238c1a94ff5ca7f7d2e25a496538c2580d66f080770591d2199eeffb002d5ece01ff9772ab89e00b190a59d2c52aed8888f1"
+  },
+  "decoded": {
+    "accepted": false,
+    "reason": "uncorrectable"
+  },
+  "corrected": null,
+  "candidate": null,
+  "selftest": 603,
+  "signature_verified": false,
+  "independent_timestamp_verified": false
+}
