@@ -1,0 +1,43 @@
+{
+  "kind": "daily anchor observation; provisional",
+  "day": "2026-12-14",
+  "observed_at": "2026-12-15T00:45:00.714Z",
+  "verified_at": "2026-12-15T00:45:00.714Z",
+  "source": {
+    "latest": "https://quantum-entropy.sg/beacon/2.0/pulse/last",
+    "day_link": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/720607",
+    "previous_link": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/720606"
+  },
+  "pulse": {
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/720607",
+    "chainIndex": 1,
+    "pulseIndex": 720607,
+    "timeStamp": "2026-12-14T16:00:00.000Z",
+    "statusCode": 0,
+    "localRandomValue": "568c36d5295097e9ce725dcb1296b6d07542f7e6004b5c822617cc1a59c2187b8eab3b282067ee730da636780591862d9a30413c162b4adaec6a8dca5bd0a966"
+  },
+  "previous": {
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/720606",
+    "chainIndex": 1,
+    "pulseIndex": 720606,
+    "timeStamp": "2026-12-14T15:59:00.000Z",
+    "statusCode": 0,
+    "localRandomValue": "69ae88466d5063ba49821a6cff7b6fa16fe5c2f9b544b74fdf4bd981313e206ed271263ffd132ca9899880b2de88dbb0a13adbea14028ab5989238c337e09f69",
+    "precommitmentValue": "a11e16770ef69dcb2f021bcca7cedd23c1bb49ac00dd3341133d9c1e989f0bb71d4687a2dcb753a9a2cf2f0b81eb5651ae6e5678f64f84edd0c07bf0ac55a4c5"
+  },
+  "precommitment": {
+    "previous_uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/720606",
+    "previous_pulse_time": "2026-12-14T15:59:00.000Z",
+    "previous_pulse_index": 720606,
+    "expected": "a11e16770ef69dcb2f021bcca7cedd23c1bb49ac00dd3341133d9c1e989f0bb71d4687a2dcb753a9a2cf2f0b81eb5651ae6e5678f64f84edd0c07bf0ac55a4c5",
+    "computed_sha512": "a11e16770ef69dcb2f021bcca7cedd23c1bb49ac00dd3341133d9c1e989f0bb71d4687a2dcb753a9a2cf2f0b81eb5651ae6e5678f64f84edd0c07bf0ac55a4c5",
+    "matches": true,
+    "method": "offline SHA-512 of decoded 64-byte localRandomValue"
+  },
+  "protocol_commit": "18e79ea8865571f332706887fbc720b770e6f1de",
+  "verifier_commit": "5ff48b85ca37d4410c2211f254485dcc6b4e56e3",
+  "target_time": "2026-12-16T16:00:00.000Z",
+  "control_time": "2026-12-12T16:00:00.000Z",
+  "signature_verified": false,
+  "independent_timestamp_verified": false
+}
