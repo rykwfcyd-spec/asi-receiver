@@ -1,0 +1,8 @@
+{
+ "profile": "RS-256",
+ "pulse_id": "34873352",
+ "reason": "Chien search found 0 roots, locator degree 8",
+ "schema": "asi-receiver.v6/frame-rejection",
+ "source": "drand",
+ "wire_sha256": "a80f0df88df8ec94d3e8ef1417aa6cbb63cb96be2f63f233e6baf67d72d33023"
+}
