@@ -1,0 +1,51 @@
+{
+  "kind": "manual recovery; not a scheduled observation or preregistration",
+  "day": "2026-12-18",
+  "checked_at": "2026-12-19T02:59:11.855Z",
+  "source": {
+    "latest": "https://quantum-entropy.sg/beacon/2.0/pulse/last",
+    "latest_pulse": 727025,
+    "day_link": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/726367",
+    "previous_link": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/726366"
+  },
+  "pulse": {
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/726367",
+    "chainIndex": 1,
+    "pulseIndex": 726367,
+    "timeStamp": "2026-12-18T16:00:00.000Z",
+    "statusCode": 0,
+    "localRandomValue": "5bcd85310edcbe361bafce524015eda88a3a079efb75c03f241bc8eb984bf2420d5fb921e551149ef1f53ebef699014d87b1b35c548d0b5502ca39138477e31a"
+  },
+  "previous": {
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/726366",
+    "chainIndex": 1,
+    "pulseIndex": 726366,
+    "timeStamp": "2026-12-18T15:59:00.000Z",
+    "statusCode": 0,
+    "localRandomValue": "c5599dcb06632a271c19f83d44b415fa817f853cd4d90f508424287b1f359dc48d0e495d82ea780e8daf935d3d6b9b330ad7cda7e81cb8759d950861848fb22d",
+    "precommitmentValue": "81fc9210b572d210085f1342907ad792c824e358714ed63b1f39c1f3834f6a061396d409da3630fa254521246b7f05856ae701e0eb5b4fb8ac966b1bcaa79094"
+  },
+  "precommitment": {
+    "previous_uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/726366",
+    "previous_pulse_time": "2026-12-18T15:59:00.000Z",
+    "previous_pulse_index": 726366,
+    "expected": "81fc9210b572d210085f1342907ad792c824e358714ed63b1f39c1f3834f6a061396d409da3630fa254521246b7f05856ae701e0eb5b4fb8ac966b1bcaa79094",
+    "computed_sha512": "81fc9210b572d210085f1342907ad792c824e358714ed63b1f39c1f3834f6a061396d409da3630fa254521246b7f05856ae701e0eb5b4fb8ac966b1bcaa79094",
+    "matches": true,
+    "method": "offline SHA-512 of decoded 64-byte localRandomValue"
+  },
+  "code_blob_shas": [
+    "2f33718085c58ba609a52c0f9e4c7d1768848b43",
+    "18efb20c41fe4d269287d4162fd10f5e136b22c6",
+    "40879b174648118d05881bed917ad5a15aa57535"
+  ],
+  "v5_selftests": 603,
+  "decoded": {
+    "accepted": false,
+    "reason": "uncorrectable"
+  },
+  "eligible": false,
+  "reason": "manual execution; scheduled run did not save; no backdating",
+  "signature_verified": false,
+  "independent_timestamp_verified": false
+}
