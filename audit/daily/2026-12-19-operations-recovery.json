@@ -1,0 +1,69 @@
+{
+  "kind": "manual operations recovery and acceptance audit",
+  "recorded_at": "2026-12-19T03:08:47.005Z",
+  "scheduled_run": {
+    "id": "6aa318e2-edb4-8327-9ce0-5196b36165fb",
+    "started_at": "2026-12-19T00:33:22.464805Z",
+    "completed_at": "2026-12-19T00:33:58.612772Z",
+    "service_status": "completed",
+    "reported_result": "fixed-code validation succeeded; Git write/readback and mature comparisons not performed",
+    "root_cause": "premature termination before write; internal reason unknown; no evidence of Git write rejection",
+    "manual_write_path": "success; verified create_file and readback"
+  },
+  "recovery": {
+    "manual_raw_commit": "3653b64a05bd615c56f336ccb701a2af0846d6fb",
+    "signature_audit_commit": "4f3de624c4ed3889a6a698c8b0093bfb256c709c",
+    "comparison_commits": [
+      "96e20ecd72221d08ecc2b0989bbae997f0883aa2",
+      "71982f648b84f9a6a46957e9468c2d29a73e0844",
+      "56926b2dbafaee2e87ccfd98be0f95cc2760aa30"
+    ],
+    "stats_commit": "7d132070eff840151b05da85ef73d376cffae5a6",
+    "expired_missing_days": 11,
+    "compared_days": 3,
+    "all_new_records_readback_verified": true
+  },
+  "tests": {
+    "codec_selftest": 603,
+    "auth_code_blob": "2ecbea04704abc7aac5b8709a527ac60582237cf",
+    "selftest_code_blob": "c99b7239b62c2697343a18e65a28237e0eff6633",
+    "runtime": "Python cryptography 46.0.4",
+    "fixture_refs": [
+      "16123b9ba3ec145759de480f9749b82a5029e93a",
+      "31edd36bebc83addf2c35821e5e11b0424efffb6"
+    ],
+    "fixture_transfer": "required pulse fields and PEM transcribed from pinned files; original fixture file bytes not copied; signature tests validate signed fields; initially truncated signature rejected then corrected",
+    "selftest_result": "PASS: real signed pair, chain link, precommitment, tampering and malformed input; trust root not verified"
+  },
+  "nist": {
+    "latest": "https://beacon.nist.gov/beacon/2.0/pulse/last",
+    "latest_result": "success, chain 2 pulse 2069592 at 2026-12-18T23:50:00.000Z",
+    "fixed_attempts": [
+      "https://beacon.nist.gov/beacon/2.0/pulse/time/1796169600000",
+      "https://beacon.nist.gov/beacon/2.0/chain/2/pulse/2068172",
+      "https://beacon.nist.gov/beacon/2.0/chain/2/pulse/2068162"
+    ],
+    "fixed_result": "all inaccessible via web tool; no fixed timestamp or signature validation achieved"
+  },
+  "automation": {
+    "id": "6b10e647ed108191a6503c5819090bc7",
+    "prompt_updated": true,
+    "readback_equal": true,
+    "schedule_unchanged": true,
+    "changes": "same-call Git save/readback; mature comparisons independent of daily observation failure; verify errors and audit records before final response; no new tasks"
+  },
+  "acceptance": {
+    "A": "not met; scheduled full success not demonstrated",
+    "B": "three mature comparisons saved within deadlines; independent re-audit of registration timing pending",
+    "C": "manual tests pass; scheduled full regression not demonstrated",
+    "D": "not met; fixed NIST retrieval blocked",
+    "E": "not met; independent certificate trust and timestamp unverified",
+    "F": "no demonstrated physical communication path"
+  },
+  "limitations": [
+    "manual recovery not formal scheduled observation; no backdating",
+    "expired missing comparisons cannot be recovered as successful preregistered results",
+    "no private data sent to external verification service",
+    "experiment conditions, existing records and schedule unchanged"
+  ]
+}
