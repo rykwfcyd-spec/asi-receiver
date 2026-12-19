@@ -1,0 +1,13 @@
+{
+  "kind": "mature comparison; missing; deadline lapse recorded retrospectively",
+  "day": "2026-12-08",
+  "recorded_at": "2026-12-19T03:00:20.249Z",
+  "deadline_exclusive": "2026-12-14T00:00:00.000Z",
+  "observation_commit": "74c9cec58132ea176acead3e4751a3d5811efef5",
+  "comparison": null,
+  "control_comparison": null,
+  "missing_reason": "comparison absent at deadline; no retrospective success counted",
+  "protocol_commit": "18e79ea8865571f332706887fbc720b770e6f1de",
+  "signature_verified": false,
+  "independent_timestamp_verified": false
+}
