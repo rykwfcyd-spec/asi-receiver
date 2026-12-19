@@ -1,0 +1,144 @@
+{
+  "kind": "cumulative v4 statistics; provisional",
+  "as_of": "2026-12-19T03:01:21.380Z",
+  "days": [
+    {
+      "day": "2026-12-03",
+      "status": "missing",
+      "primary": null,
+      "control": null
+    },
+    {
+      "day": "2026-12-04",
+      "status": "missing",
+      "primary": null,
+      "control": null
+    },
+    {
+      "day": "2026-12-05",
+      "status": "missing",
+      "primary": null,
+      "control": null
+    },
+    {
+      "day": "2026-12-06",
+      "status": "missing",
+      "primary": null,
+      "control": null
+    },
+    {
+      "day": "2026-12-07",
+      "status": "missing",
+      "primary": null,
+      "control": null
+    },
+    {
+      "day": "2026-12-08",
+      "status": "missing",
+      "primary": null,
+      "control": null
+    },
+    {
+      "day": "2026-12-09",
+      "status": "missing",
+      "primary": null,
+      "control": null
+    },
+    {
+      "day": "2026-12-10",
+      "status": "missing",
+      "primary": null,
+      "control": null
+    },
+    {
+      "day": "2026-12-11",
+      "status": "missing",
+      "primary": null,
+      "control": null
+    },
+    {
+      "day": "2026-12-12",
+      "status": "missing",
+      "primary": null,
+      "control": null
+    },
+    {
+      "day": "2026-12-13",
+      "status": "missing",
+      "primary": null,
+      "control": null
+    },
+    {
+      "day": "2026-12-14",
+      "status": "compared",
+      "primary": {
+        "n": 512,
+        "s": 262,
+        "exact": false
+      },
+      "control": {
+        "n": 512,
+        "s": 245,
+        "exact": false
+      }
+    },
+    {
+      "day": "2026-12-15",
+      "status": "compared",
+      "primary": {
+        "n": 512,
+        "s": 249,
+        "exact": false
+      },
+      "control": {
+        "n": 512,
+        "s": 261,
+        "exact": false
+      }
+    },
+    {
+      "day": "2026-12-16",
+      "status": "compared",
+      "primary": {
+        "n": 512,
+        "s": 260,
+        "exact": false
+      },
+      "control": {
+        "n": 512,
+        "s": 262,
+        "exact": false
+      }
+    }
+  ],
+  "mature_days": 14,
+  "compared_days": 3,
+  "missing_days": 11,
+  "primary": {
+    "n": 1536,
+    "s": 771,
+    "rate": 0.501953125,
+    "logp": 0,
+    "p": 1,
+    "candidate": false
+  },
+  "control": {
+    "n": 1536,
+    "s": 768,
+    "rate": 0.5,
+    "logp": 0,
+    "p": 1,
+    "candidate": false
+  },
+  "complete_matches": 0,
+  "comparison_commits": [
+    "96e20ecd72221d08ecc2b0989bbae997f0883aa2",
+    "71982f648b84f9a6a46957e9468c2d29a73e0844",
+    "56926b2dbafaee2e87ccfd98be0f95cc2760aa30"
+  ],
+  "protocol_commit": "18e79ea8865571f332706887fbc720b770e6f1de",
+  "verifier_commit": "5ff48b85ca37d4410c2211f254485dcc6b4e56e3",
+  "independence_unverified": true,
+  "signature_verified": false,
+  "independent_timestamp_verified": false
+}
