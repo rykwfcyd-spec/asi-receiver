@@ -1,0 +1,87 @@
+{
+  "kind": "mature comparison; provisional; manual recovery",
+  "day": "2026-12-14",
+  "compared_at": "2026-12-19T02:59:49.890Z",
+  "observation_commit": "861f65f236edf79aaac8be9b23990f6ae0a2aa38",
+  "observation": {
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/720607",
+    "chainIndex": 1,
+    "pulseIndex": 720607,
+    "timeStamp": "2026-12-14T16:00:00.000Z",
+    "statusCode": 0,
+    "localRandomValue": "568c36d5295097e9ce725dcb1296b6d07542f7e6004b5c822617cc1a59c2187b8eab3b282067ee730da636780591862d9a30413c162b4adaec6a8dca5bd0a966"
+  },
+  "target": {
+    "pulse": {
+      "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/723487",
+      "chainIndex": 1,
+      "pulseIndex": 723487,
+      "timeStamp": "2026-12-16T16:00:00.000Z",
+      "statusCode": 0,
+      "localRandomValue": "2eb70644839478cffeabc72a0d3178ade7bc4b52104668a58b27ad74ad0407f2030bf32c50933f8cc163dddc5c8162a88a2f688cfde7d4d739a4684aa3e5b475"
+    },
+    "previous": {
+      "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/723486",
+      "chainIndex": 1,
+      "pulseIndex": 723486,
+      "timeStamp": "2026-12-16T15:59:00.000Z",
+      "statusCode": 0,
+      "localRandomValue": "ae42ce21762272151b1b9493b9f25a5e7a1f281ae15ec3db9ea65bdc86af5626ef5dd39cbfd1dae916bf62d553f6264cd8a0d21145cec3f55254ff5771471cc0",
+      "precommitmentValue": "341a706b6ba330c4e6667b1960be50ae080e041e50a21d130c66bed6f1a563f9fd624ec7ac6e0c6408ea8bcefb1543e8b9a791b8d851e5ae3a6cfd88b3a6e115"
+    },
+    "precommitment": {
+      "previous_uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/723486",
+      "previous_pulse_time": "2026-12-16T15:59:00.000Z",
+      "previous_pulse_index": 723486,
+      "expected": "341a706b6ba330c4e6667b1960be50ae080e041e50a21d130c66bed6f1a563f9fd624ec7ac6e0c6408ea8bcefb1543e8b9a791b8d851e5ae3a6cfd88b3a6e115",
+      "computed_sha512": "341a706b6ba330c4e6667b1960be50ae080e041e50a21d130c66bed6f1a563f9fd624ec7ac6e0c6408ea8bcefb1543e8b9a791b8d851e5ae3a6cfd88b3a6e115",
+      "matches": true,
+      "method": "offline SHA-512 of decoded 64-byte localRandomValue"
+    },
+    "source_commit": "29546b295c4bf059644b1bd709c5591987eb0591"
+  },
+  "control": {
+    "pulse": {
+      "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/717727",
+      "chainIndex": 1,
+      "pulseIndex": 717727,
+      "timeStamp": "2026-12-12T16:00:00.000Z",
+      "statusCode": 0,
+      "localRandomValue": "95510579a2b072fa9d3894f811970a7f80ae942564f0e186caae3c2bd716c6cf6149c2d94c7095d1ca922e93b3f175728b9cf5eaeca1a1d6648f9cca1c1052d9"
+    },
+    "previous": {
+      "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/717726",
+      "chainIndex": 1,
+      "pulseIndex": 717726,
+      "timeStamp": "2026-12-12T15:59:00.000Z",
+      "statusCode": 0,
+      "localRandomValue": "7e229b03cd072d41811785c2aca0efd0f21fc0010af1f326b5770a5ab10fcbd9b907aa8fac42ca8493004446e3cad9d01f773e1b0a4a2ec7b8acd3d2450b51c5",
+      "precommitmentValue": "857287b215721ce01ca1d3749ca4723aece05636a0d4f6bd54ef8b17b0c602664160a19c81384e94f0577c7b5b9b8b5fd1c4ac0eb90027eb642b436a4b686f81"
+    },
+    "precommitment": {
+      "previous_uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/717726",
+      "previous_pulse_time": "2026-12-12T15:59:00.000Z",
+      "previous_pulse_index": 717726,
+      "expected": "857287b215721ce01ca1d3749ca4723aece05636a0d4f6bd54ef8b17b0c602664160a19c81384e94f0577c7b5b9b8b5fd1c4ac0eb90027eb642b436a4b686f81",
+      "computed_sha512": "857287b215721ce01ca1d3749ca4723aece05636a0d4f6bd54ef8b17b0c602664160a19c81384e94f0577c7b5b9b8b5fd1c4ac0eb90027eb642b436a4b686f81",
+      "matches": true,
+      "method": "offline SHA-512 of decoded 64-byte localRandomValue"
+    },
+    "source_commit": "6b37ef109ce35274834c6ada434f1221993029dc"
+  },
+  "comparison": {
+    "n": 512,
+    "s": 262,
+    "exact": false
+  },
+  "control_comparison": {
+    "n": 512,
+    "s": 245,
+    "exact": false
+  },
+  "missing_reason": null,
+  "protocol_commit": "18e79ea8865571f332706887fbc720b770e6f1de",
+  "verifier_commit": "5ff48b85ca37d4410c2211f254485dcc6b4e56e3",
+  "signature_verified": false,
+  "independent_timestamp_verified": false
+}
