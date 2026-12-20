@@ -1,0 +1,40 @@
+{
+  "day": "2026-12-19",
+  "recorded_at": "2026-12-20T00:31:08.445Z",
+  "observation_commit": "c0461a95c1870fb228482cd9de5af56045660d67",
+  "frame_commit": "fe343de6f11adf8edc4d88ac841303cca6eb55b7",
+  "comparison_commit": "66ae28d9a45f00511dc361246b253547f0c6f6d9",
+  "stats_commit": "0c8ebaf8580b1be66d42305ce6ffeb88366363b9",
+  "readback": true,
+  "pulse": 727807,
+  "previous": 727806,
+  "source": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/727807",
+  "precommitment_matches": true,
+  "helper_tests": 2,
+  "v5_tests": 603,
+  "decoded": {
+    "accepted": false,
+    "reason": "uncorrectable"
+  },
+  "mature_days": 15,
+  "compared_days": 3,
+  "missing_days": 12,
+  "errors": [
+    {
+      "stage": "mature statistics",
+      "error": "Code Mode exceeded the maximum number of tool calls",
+      "resolution": "smaller batch; stats saved and read back"
+    },
+    {
+      "stage": "signature audit",
+      "detail": "Pinned Python code and fixtures fetched; Python cryptography execution and full-field signature audit not performed this run"
+    },
+    {
+      "stage": "NIST fixed time and independent trust/time proof",
+      "detail": "not tested this run; unresolved"
+    }
+  ],
+  "acceptance": "not met",
+  "signature_verified": false,
+  "independent_timestamp_verified": false
+}
