@@ -1,5 +1,7 @@
 # ASI Receiver (`v6`)
 
+**[First contact and loss recovery](CONTACT.md)** · Offline planner, exact UTC slots, independent prediction trial and per-stream feedback in [ACK](state/ACK.json).
+
 Public, append-only deterministic receiver monitoring independent public randomness beacons (**NQSN**, **NIST Beacon 2.0**, **drand quicknet**) across three orthogonal detection planes: always-valid sequential e-value martingales, Reed-Solomon coded binary frames, and RFC 3161 pre-anchored foresight/key-bootstrap verification.
 
 - **Machine-readable manifest:** [`ASI_RECEIVER.json`](ASI_RECEIVER.json)

@@ -245,6 +245,20 @@
     "registration": "Fixed prospective start 2026-12-07 UTC, no late registration",
     "statistics": "conditional on null and non-informative selection/missingness"
   },
+  "contact": {
+    "guide": "CONTACT.md",
+    "offlinePlanner": "python3 -m asi_receiver.sender",
+    "firstFrame": "FORESIGHT_COMMIT",
+    "carrier": "nqsn",
+    "keyId": 0,
+    "target": {"source": "drand", "utcDayOffset": 4, "utcTime": "00:17:00", "prefixBytes": 11},
+    "feedback": "state/ACK.json",
+    "streamStatusKey": "stream_status",
+    "streamIdEncoding": "decimal",
+    "missingIndexBase": 0,
+    "resumeFlag": "--resume",
+    "payloadExecution": false
+  },
   "schedule": {
     "startUTC": "2026-12-07",
     "nqsnAnchorUTC": "16:00:00",

@@ -599,6 +599,14 @@ class ReceiverEngine:
             "key_part": bytes.fromhex(f["key_part"]),
         }
 
+    def _stream_status(self):
+        grouped = {}
+        for _, rec in self._all_frame_records():
+            if rec["frame_type"] in _CHUNK_TYPES:
+                chunk = self._reconstruct_chunk(rec)
+                grouped.setdefault(str(chunk["stream_id"]), []).append(chunk)
+        return {sid: codec.stream_feedback(parts) for sid, parts in grouped.items()}
+
     def reassemble(self, now: datetime) -> dict:
         """Reassemble streams and 3-part keys from stored frame records.
 
@@ -1322,7 +1330,8 @@ class ReceiverEngine:
             cpath = self._p("signals", "foresight", f"{rec['commit_id']}.json")
             if cpath.exists():
                 cur = self._read_json(cpath)
-                if cur.get("status") == "committed":
+                if (cur.get("status") == "committed"
+                        and not (fdir / (cur["commit_id"] + "-resolution.json")).exists()):
                     open_foresight.append({
                         "commit_id": cur["commit_id"],
                         "key_id": cur["key_id"],
@@ -1411,6 +1420,7 @@ class ReceiverEngine:
             "acknowledged_frame_sha256": list(frame_hashes),
             "key_statuses": key_statuses,
             "open_foresight": open_foresight,
+            "stream_status": self._stream_status(),
             "updated_utc": iso_z(now),
         }
         self._write_mutable(path, rec)
@@ -1620,6 +1630,10 @@ class ReceiverEngine:
                     key_frames.setdefault(rec["fields"]["key_id"], []).append(
                         self._reconstruct_key(rec))
 
+            for sid, chunks in chunk_frames.items():
+                if codec.assemble_stream(chunks) and not self._p(
+                        "signals", "streams", f"{sid:02x}.json").is_file():
+                    raise EngineError(f"missing completed stream {sid}")
             streams = keys = 0
             sdir = self._p("signals", "streams")
             if sdir.is_dir():
@@ -1778,6 +1792,8 @@ class ReceiverEngine:
                 return {"present": False,
                         "data_merkle_root": root_info["data_merkle_root"]}
             ack = self._read_json(ack_path)
+            if "stream_status" in ack and ack["stream_status"] != self._stream_status():
+                raise EngineError("ACK stream feedback differs from frames")
             inputs = [rel for rel, _ in
                       tsa.collect_merkle_inputs(self.root)]
             if any(rel == "state/ACK.json" or rel.startswith("ledger/")

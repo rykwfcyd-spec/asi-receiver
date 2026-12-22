@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519, padding, rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from asi_receiver import cli, codec, crypto, tsa
+from asi_receiver import cli, codec, crypto, tsa, sender
 from asi_receiver.engine import ReceiverEngine
 from asi_receiver.ingest import TransientFetchError
 
@@ -257,6 +257,57 @@ class TestEngineStateMachine(unittest.TestCase):
             self.assertEqual(ev["streams"]["nqsn_marginal"]["missing_count"], 1)
             self.assertTrue(engine.verify()["ok"])
 
+    def test_offline_contact_real_quicknet_target(self):
+        # Historical target, synthetic carrier/TSA. No live prediction.
+        path = HERE.parent / "archive/drand/round-35031752.json"
+        pulse = json.loads(path.read_text())["pulse"]
+        start = date(2026, 12, 18)
+        prefix = bytes.fromhex(pulse["randomness"])[:11]
+        contact = sender.contact(start, prefix)
+        self.assertEqual(contact["target"]["round"], pulse["round"])
+        wire = bytes.fromhex(contact["frames"][0]["wire_hex"])
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _pin_test_beacon(root)
+            def stamp(digest):
+                return _build_signed_tsr(digest, "20261219010000Z", self.tsa_key,
+                                         self.tsa_cert, self.tsa_der, acc_seconds=5)
+            engine = ReceiverEngine(
+                root, nqsn_fetch=lambda d: _mock_nqsn_result(d, wire),
+                drand_fetch=lambda r: {"pulse": pulse, "verified": True},
+                tsa_requester=stamp, tsa_cas=[self.ca_pem], tsa_extra_certs=[],
+                process_nist=False, process_drand=False, use_tsa=True)
+            first = engine.run_cycle(days=[start], now=datetime(2026,12,19,1,tzinfo=timezone.utc))
+            self.assertEqual(len(first["foresight_new"]), 1)
+            result = engine.run_cycle(days=[], now=datetime(2026,12,22,1,tzinfo=timezone.utc))
+            self.assertEqual(result["foresight_resolved"][0]["status"], "foresight_verified")
+            self.assertEqual(json.loads((root / "state/ACK.json").read_text())["open_foresight"], [])
+            replay = engine.verify()
+            self.assertTrue(replay["ok"], replay)
+
+    def test_sender_short_loss_correction_and_conflict(self):
+        start = date(2026, 12, 22)
+        data = b"123456789abcd"
+        frames = sender.plan(start, "drand", 7, data)["frames"]
+        self.assertEqual(frames[-1]["utc"], "2026-12-23T00:17:00Z")
+        def decode(f):
+            wire = bytearray.fromhex(f["wire_hex"])
+            wire[0] ^= 1
+            return codec.decode_frame(f["profile"], bytes(wire))
+        got = [decode(frames[i]) for i in (4, 0, 0, 2)]
+        ack = {"stream_status": {"7": codec.stream_feedback(got)}}
+        retry = sender.plan(start + timedelta(days=2), "drand", 7, data, ack, True)
+        self.assertEqual([f["chunk_idx"] for f in retry["frames"]], [1, 3])
+        got.extend(map(decode, retry["frames"]))
+        self.assertEqual(codec.assemble_stream(got)["streams"][0]["data"], data)
+        with self.assertRaises(ValueError):
+            sender.plan(start, "drand", 7, b"x"+data[1:], ack, True)
+        got.append(dict(got[0], data=b"x"))
+        self.assertEqual(codec.stream_feedback(got)["status"], "conflict")
+        for bad in (b"", bytes(766)):
+            with self.assertRaises(ValueError):
+                sender.plan(start, "drand", 7, bad)
+
     def test_bit_budget_multiday_stream_and_replay(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -272,12 +323,19 @@ class TestEngineStateMachine(unittest.TestCase):
             for day, bits in [(10, 0), (11, 112), (11, 112)]:
                 now = datetime(2026, 12, day + 1, 1, tzinfo=timezone.utc)
                 report = engine.run_cycle(days=[date(2026, 12, day)], now=now)
+                ack = json.loads((root / "state/ACK.json").read_text())
+                retry = sender.plan(date(2026, 12, 14), "nqsn", 1, b"a"*12+b"bc", ack, True)
+                self.assertEqual([f["chunk_idx"] for f in retry["frames"]], [1] if day == 10 else [])
                 budget = report["bit_budget"]
                 last = (root / "state" / "RUNLOG.jsonl").read_text().splitlines()[-1]
                 self.assertEqual(json.loads(last)["report"]["bit_budget"], budget)
                 self.assertEqual(budget["raw_bits"], 512 * (day - 9))
                 self.assertEqual(budget["stream_upper_bits"], 96 * (day - 9))
                 self.assertEqual(budget["assembled_bits"], bits)
+            ack["stream_status"]["1"]["sha256"] = "00" * 32
+            (root / "state/ACK.json").write_text(json.dumps(ack))
+            replay = engine.verify()
+            self.assertIn("ACK stream feedback differs", str(replay))
 
     def test_all_7_streams_and_drand_ahead_of_delayed_nqsn_no_crash(self):
         with tempfile.TemporaryDirectory() as td:

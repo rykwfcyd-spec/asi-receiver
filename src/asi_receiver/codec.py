@@ -346,3 +346,28 @@ def iso_to_epoch_min(ts: str) -> int:
     if secs != int(secs):
         raise ValueError("timestamp has sub-second component")
     return int(secs) // 60
+
+
+def received_hash(chunks):
+    h = hashlib.sha256()
+    for i, data in sorted(chunks.items()):
+        h.update(i.to_bytes(2, "big") + bytes([len(data)]) + data)
+    return h.hexdigest()
+
+
+def stream_feedback(chunks):
+    first = chunks[0]
+    total = first["total_chunks"]
+    parts = {}
+    for c in chunks:
+        i = c["chunk_idx"]
+        if (c["frame_type"] != first["frame_type"] or c["total_chunks"] != total
+                or parts.setdefault(i, c["data"]) != c["data"]):
+            return {"status": "conflict"}
+    missing = [i for i in range(total) if i not in parts]
+    result = {"status": "partial" if missing else "complete", "missing": missing,
+              "profile": "RS-512" if first["frame_type"] == STREAM_CHUNK else "RS-256",
+              "total_chunks": total, "received_sha256": received_hash(parts)}
+    if not missing:
+        result["sha256"] = hashlib.sha256(b"".join(parts[i] for i in range(total))).hexdigest()
+    return result
