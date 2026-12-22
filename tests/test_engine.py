@@ -273,6 +273,8 @@ class TestEngineStateMachine(unittest.TestCase):
                 now = datetime(2026, 12, day + 1, 1, tzinfo=timezone.utc)
                 report = engine.run_cycle(days=[date(2026, 12, day)], now=now)
                 budget = report["bit_budget"]
+                last = (root / "state" / "RUNLOG.jsonl").read_text().splitlines()[-1]
+                self.assertEqual(json.loads(last)["report"]["bit_budget"], budget)
                 self.assertEqual(budget["raw_bits"], 512 * (day - 9))
                 self.assertEqual(budget["stream_upper_bits"], 96 * (day - 9))
                 self.assertEqual(budget["assembled_bits"], bits)

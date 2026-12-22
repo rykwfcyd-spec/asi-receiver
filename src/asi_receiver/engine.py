@@ -1423,7 +1423,7 @@ class ReceiverEngine:
         summary = {k: report[k] for k in
                    ("run_utc", "nqsn_slots", "nist_slots", "drand", "frames",
                     "foresight_new", "foresight_resolved", "streams", "keys",
-                    "ledger", "ack") if k in report}
+                    "ledger", "ack", "bit_budget") if k in report}
         lines.append(json.dumps({"level": "info", "event": "run_cycle",
                                  "report": summary}, sort_keys=True))
         with open(path, "a", encoding="utf-8") as fh:
