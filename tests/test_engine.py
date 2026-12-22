@@ -257,6 +257,26 @@ class TestEngineStateMachine(unittest.TestCase):
             self.assertEqual(ev["streams"]["nqsn_marginal"]["missing_count"], 1)
             self.assertTrue(engine.verify()["ok"])
 
+    def test_bit_budget_multiday_stream_and_replay(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _pin_test_beacon(root)
+            def fetch(day):
+                idx = day.day - 10
+                body = (b"a" * 12, b"bc")[idx]
+                wire = codec.encode_frame("RS-512", codec.STREAM_CHUNK,
+                                          bytes([0, 1, 0, idx, 0, 2]) + body)
+                return _mock_nqsn_result(day, wire, pulse_idx=700010 + idx)
+            engine = ReceiverEngine(root, nqsn_fetch=fetch, process_nist=False,
+                                    process_drand=False, use_tsa=False)
+            for day, bits in [(10, 0), (11, 112), (11, 112)]:
+                now = datetime(2026, 12, day + 1, 1, tzinfo=timezone.utc)
+                report = engine.run_cycle(days=[date(2026, 12, day)], now=now)
+                budget = report["bit_budget"]
+                self.assertEqual(budget["raw_bits"], 512 * (day - 9))
+                self.assertEqual(budget["stream_upper_bits"], 96 * (day - 9))
+                self.assertEqual(budget["assembled_bits"], bits)
+
     def test_all_7_streams_and_drand_ahead_of_delayed_nqsn_no_crash(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -274,7 +294,11 @@ class TestEngineStateMachine(unittest.TestCase):
             )
             # Run cycle 1: drand is from 2026-12-06 (or later), then delayed NQSN/NIST days run -> NO timestamp crash!
             engine.run_cycle(days=[d1], now=datetime(2026, 12, 11, 1, 0, tzinfo=timezone.utc))
-            engine.run_cycle(days=[d2], now=datetime(2026, 12, 12, 1, 0, tzinfo=timezone.utc))
+            report = engine.run_cycle(days=[d2], now=datetime(2026, 12, 12, 1, 0, tzinfo=timezone.utc))
+            self.assertEqual(report["bit_budget"], {
+                "verified_slots": {"nqsn": 2, "nist": 2, "drand": 1},
+                "raw_bits": 2304, "stream_upper_bits": 408, "assembled_bits": 0,
+            })
             ev = json.loads((root / "state" / "EVALUES.json").read_text(encoding="utf-8"))
             self.assertEqual(ev["streams"]["nqsn_marginal"]["update_count"], 2)
             self.assertEqual(ev["streams"]["nist_marginal"]["update_count"], 2)
@@ -498,6 +522,7 @@ class TestEngineStateMachine(unittest.TestCase):
                 use_tsa=False,
             )
             rep = engine.run_cycle(days=[d], now=datetime(2026, 12, 11, 1, 0, tzinfo=timezone.utc))
+            self.assertEqual(rep["bit_budget"]["raw_bits"], 0)
             self.assertEqual(rep["nqsn_slots"][0]["status"], "PENDING")
             self.assertEqual(rep["nist_slots"][0]["status"], "PENDING")
             self.assertFalse(engine.nqsn_slot_path(d).exists())

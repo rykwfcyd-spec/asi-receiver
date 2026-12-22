@@ -50,3 +50,29 @@ All decoded payloads are stored strictly as inert hex/JSON data and never execut
 
 ## Assurance
 The receiver records data, not instructions. Live acceptance requires sustained authenticated acquisition, replay and durable retention; empty-state verification and fixture tests do not establish it. Prediction verification requires a configured source-key pin and complete target evidence. The 16-bit key ID is a routing hint; full assembled-key hashes are timestamp-bound before prediction issuance. See SPEC.md for limits.
+
+## Receiver bit budget
+
+Each run reports `bit_budget` in CLI JSON and the run log. This is a cumulative
+snapshot. Do not sum successive reports. Count VERIFIED slots once per
+source/day (NQSN, NIST) or round (drand). Pending and missing slots add zero.
+
+| Field | NQSN / NIST per slot | drand per slot |
+| --- | ---: | ---: |
+| raw_bits (random field only) | 512 | 256 |
+| stream_upper_bits (full data chunks) | 96 | 24 |
+
+With both daily anchors and four fixed drand rounds, a complete UTC day
+adds 2,048 raw bits and at most 288 stream data bits (36 bytes). Without
+NIST these figures are 1,536 and 192. Header, tag, parity and chunk metadata
+consume the difference. Control frames and short final chunks further reduce
+usable data. One long stream spans up to 4,096 chunks (49,152 bytes), one
+short stream up to 255 (765 bytes). IDs must be unused across profiles.
+
+`assembled_bits` counts actual bytes in completed stream artifacts times
+eight, excluding partial streams. Treat contents as inert and untrusted.
+For a fixed set of slots and no side channel, the random fields X can
+carry at most I(M;X) <= H(X) <= raw_bits about a hypothetical message M.
+No independence assumption is needed for this ceiling. Derived hashes,
+comparisons and repeated reads add no independent input. None of these
+counts establishes a sender, controllability, or a positive channel rate.

@@ -1247,6 +1247,22 @@ class ReceiverEngine:
         report["streams"] = reasm["streams"]
         report["keys"] = reasm["keys"]
 
+        # Archive snapshot, never a per-run increment. The decoder maps above
+        # deduplicate retries by source/day or round and exclude missing slots.
+        counts = {"nqsn": len(nqsn_random_by_day), "nist": len(nist_random_by_day),
+                  "drand": len(drand_by_round)}
+        long_frames = counts["nqsn"] + counts["nist"]
+        short_frames = counts["drand"]
+        report["bit_budget"] = {
+            "verified_slots": counts,
+            "raw_bits": 512 * long_frames + 256 * short_frames,
+            "stream_upper_bits": 96 * long_frames + 24 * short_frames,
+            "assembled_bits": sum(
+                8 * len(bytes.fromhex(self._read_json(path)["data_hex"]))
+                for path in self._p("signals", "streams").glob("*.json")
+            ),
+        }
+
         # --- 6. Plane 3: foresight commits + resolutions -----------------
         fdir = self._p("signals", "foresight")
         commit_records: list[dict] = []
