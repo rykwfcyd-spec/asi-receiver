@@ -20,7 +20,6 @@ Error taxonomy (consumed by ``engine.py``):
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import urllib.error
@@ -163,7 +162,11 @@ def _load_local_nist_cert(cert_id: str) -> str | None:
     if not local_path.is_file():
         return None
     pem = local_path.read_text(encoding="utf-8")
-    if hashlib.sha512(pem.encode("ascii")).hexdigest().lower() != cid:
+    try:
+        actual = crypto.nist_certificate_id(pem.encode("ascii"))
+    except ValueError:
+        return None
+    if actual != cid:
         return None
     return pem
 

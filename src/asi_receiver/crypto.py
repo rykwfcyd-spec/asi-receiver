@@ -133,6 +133,12 @@ def load_trusted_cert_ids(repo_root: Path | str | None = None) -> dict[str, froz
     return out
 
 
+def nist_certificate_id(pem: bytes) -> str:
+    """NIST identifies the DER certificate independently of PEM wrapping."""
+    _require_crypto()
+    return x509.load_pem_x509_certificate(pem).fingerprint(hashes.SHA512()).hex()
+
+
 def verify_beacon20_pulse(
     pulse,
     cert_pem,
@@ -154,7 +160,8 @@ def verify_beacon20_pulse(
         cert_pem = cert_pem.encode("ascii")
     m = message(pulse, expected_host)
     cert = x509.load_pem_x509_certificate(cert_pem)
-    cert_id = hashlib.sha512(cert_pem).hexdigest().lower()
+    nist = expected_host == "beacon.nist.gov"
+    cert_id = cert.fingerprint(hashes.SHA512()).hex() if nist else hashlib.sha512(cert_pem).hexdigest()
     key = cert.public_key()
     if not isinstance(key, rsa.RSAPublicKey) or key.key_size < 2048:
         raise ValueError("unsupported key")
@@ -166,21 +173,21 @@ def verify_beacon20_pulse(
     except InvalidSignature:
         signed = False
     out_ok = hashlib.sha512(m + sig).digest() == raw(pulse["outputValue"], 64)
-    pem_ok = cert_id == pulse["certificateId"].lower()
+    id_ok = cert_id == pulse["certificateId"].lower()
     time_ok = cert.not_valid_before_utc <= when <= cert.not_valid_after_utc
     trusted_set = {str(cid).strip().lower() for cid in (trusted_cert_ids or ()) if cid}
     trusted_ok = bool(trusted_set) and (cert_id in trusted_set)
     return {
         "signature_math_valid": signed,
         "output_hash_valid": out_ok,
-        "certificate_pem_hash_valid": pem_ok,
+        ("certificate_der_hash_valid" if nist else "certificate_pem_hash_valid"): id_ok,
         "certificate_time_valid": time_ok,
         "certificate_explicitly_trusted": trusted_ok,
         "certificate_sha512": cert_id,
         "verified": bool(
             signed
             and out_ok
-            and pem_ok
+            and id_ok
             and time_ok
             and (trusted_ok if require_trusted_cert else True)
         ),

@@ -133,10 +133,14 @@ _BEACON_CERT = (x509.CertificateBuilder().subject_name(_BEACON_NAME).issuer_name
     .sign(_BEACON_KEY, hashes.SHA256()).public_bytes(serialization.Encoding.PEM))
 _BEACON_ID = hashlib.sha512(_BEACON_CERT).hexdigest()
 
+_NIST_ID = hashlib.sha512(x509.load_pem_x509_certificate(
+    _BEACON_CERT).public_bytes(serialization.Encoding.DER)).hexdigest()
+
+
 def _sign_pair(result, host):
     import copy
     p = result["pulse"]
-    p["certificateId"] = _BEACON_ID
+    p["certificateId"] = _NIST_ID if host == "beacon.nist.gov" else _BEACON_ID
     prev = copy.deepcopy(p)
     prev["pulseIndex"] -= 1
     prev["uri"] = f"https://{host}/beacon/2.0/chain/{p['chainIndex']}/pulse/{prev['pulseIndex']}"
@@ -159,7 +163,7 @@ def _sign_pair(result, host):
 def _pin_test_beacon(root):
     path = root / "trust" / "roots.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"sources": {s: {"certificate": {"trusted_certificate_ids": [_BEACON_ID]}} for s in ("nqsn","nist")}}))
+    path.write_text(json.dumps({"sources": {s: {"certificate": {"trusted_certificate_ids": [_NIST_ID if s == "nist" else _BEACON_ID]}} for s in ("nqsn","nist")}}))
 
 def _mock_nqsn_result(day_utc: date, wire: bytes, pulse_idx: int = 100) -> dict:
     ts = f"{day_utc.isoformat()}T16:00:00.000Z"
@@ -307,6 +311,15 @@ class TestEngineStateMachine(unittest.TestCase):
         for bad in (b"", bytes(766)):
             with self.assertRaises(ValueError):
                 sender.plan(start, "drand", 7, bad)
+
+    def test_nist_der_pin_and_pem_wrapping(self):
+        pulse = _mock_nist_result("2026-12-10T16:00:00Z", bytes(64))["pulse"]
+        pem = _BEACON_CERT.replace(b"\n", b"\r\n")
+        self.assertEqual(crypto.nist_certificate_id(pem), _NIST_ID)
+        for pin in (_NIST_ID, _BEACON_ID):
+            result = crypto.verify_beacon20_pulse(pulse, pem, "beacon.nist.gov", [pin])
+            self.assertTrue(result["certificate_der_hash_valid"])
+            self.assertEqual(result["verified"], pin == _NIST_ID)
 
     def test_bit_budget_multiday_stream_and_replay(self):
         with tempfile.TemporaryDirectory() as td:

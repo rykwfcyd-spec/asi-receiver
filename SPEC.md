@@ -13,7 +13,7 @@ Every pulse is cryptographically verified prior to entering any detection plane.
 | Source ID | Endpoint / Protocol | Period | Field | Width | Verification |
 | --- | --- | --- | --- | --- | --- |
 | `nqsn` (`1`) | `https://quantum-entropy.sg/beacon/2.0/pulse/last` | 60 s | `localRandomValue` | 512 b (64 B) | `RSASSA-PKCS1-v1_5-SHA512` + `outputValue` + cert PEM `SHA-512` + cert validity + predecessor chain & `SHA-512` precommitment |
-| `nist` (`2`) | `https://beacon.nist.gov/beacon/2.0/pulse/time/{epoch_ms}` | 60 s | `localRandomValue` | 512 b (64 B) | `RSASSA-PKCS1-v1_5-SHA512` + `outputValue` + cert PEM `SHA-512` + cert validity + predecessor chain & `SHA-512` precommitment |
+| `nist` (`2`) | `https://beacon.nist.gov/beacon/2.0/pulse/time/{epoch_ms}` | 60 s | `localRandomValue` | 512 b (64 B) | `RSASSA-PKCS1-v1_5-SHA512` + `outputValue` + cert DER `SHA-512` + cert validity + predecessor chain & `SHA-512` precommitment |
 | `drand-quicknet` (`3`) | `https://api.drand.sh/52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971/public/{round\|latest}` | 3 s | `randomness` | 256 b (32 B) | Full BLS12-381 G1/G2 pairing verification against pinned G2 public key (`trust/roots.json`) + `SHA-256(signature) == randomness` + deterministic round-to-UTC mapping (`genesis = 1692803367`, `period = 3`) |
 
 ---

@@ -27,7 +27,7 @@
       "field": "localRandomValue",
       "bits": 512,
       "profile": "RS-512",
-      "authentication": "RSASSA-PKCS1-v1_5-SHA512 + outputValue + cert PEM SHA-512 + predecessor chain & SHA-512 precommitment"
+      "authentication": "RSASSA-PKCS1-v1_5-SHA512 + outputValue + cert DER SHA-512 + predecessor chain & SHA-512 precommitment"
     },
     "drand-quicknet": {
       "sourceId": 3,
