@@ -1,11 +1,11 @@
 {
- "ack_seq": 42,
+ "ack_seq": 43,
  "acknowledged_frame_sha256": [],
- "data_merkle_root": "128829e62c0dd14f65a97a271d96b05b2c067552a4cd9e842eed7f7db1f38e01",
+ "data_merkle_root": "7e9e6460dd640633c8590762b6a896a944cc9fb0b83ea4a4ea6559718064a47c",
  "key_statuses": {},
- "leaf_count": 210,
+ "leaf_count": 216,
  "open_foresight": [],
  "schema": "asi-receiver.v6/ack",
  "stream_status": {},
- "updated_utc": "2026-12-25T13:45:14.833Z"
+ "updated_utc": "2026-12-25T22:53:56.239Z"
 }
