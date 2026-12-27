@@ -1,0 +1,119 @@
+{
+ "anchor_timeStamp": "2026-12-27T16:00:00.000Z",
+ "certificate_pem": "-----BEGIN CERTIFICATE-----\nMIID/zCCA6agAwIBAgIUJLSaOYDRf4VsM64sZsnwG/o13eowCgYIKoZIzj0EAwIw\najELMAkGA1UEBhMCU0cxEjAQBgNVBAgMCVNpbmdhcG9yZTESMBAGA1UEBwwJU2lu\nZ2Fwb3JlMSYwJAYDVQQKDB1OYXRpb25hbCBRdWFudHVtLVNhZmUgTmV0d29yazEL\nMAkGA1UECwwCQ0EwHhcNMjUwOTAzMDgwNTIzWhcNMzAwOTAyMDgwNTIzWjBoMQsw\nCQYDVQQGEwJTRzESMBAGA1UECAwJU2luZ2Fwb3JlMRIwEAYDVQQHDAlTaW5nYXBv\ncmUxDTALBgNVBAoMBE5RU04xIjAgBgNVBAMMGVF1YW50dW0gUmFuZG9tbmVzcyBC\nZWFjb24wggIiMA0GCSqGSIb3DQEBAQUAA4ICDwAwggIKAoICAQDAx5MPgv11xHxr\nnMPBCIABSifjf+B1fAwtuH2P6Ox9mAFIOPEkYkM2u9vqWWfH4cJzfKjY0DaeIDNd\nlUGTnWaECWt0QTb2SccUOFiS6D3tvIka9lZU5vCiLXFuk2NMty4NufauOSsHAzZv\nJpzz9LOE1rlOYQnhmtTmhw+wNFIi6xvsSS49wh4XL6vIAhw5VimiGQyyKUUzNyuc\nA9nv9SKDiPfowZD8FG2Zwv/vZUvtPTk/XHm+m4GUo2ASOncD/vjMW7D9zmbPm98O\nJnk8hqacQaHku0PAZjKGitqsSk0pl93nS+/J2NFz9lbMpDfoByC3/rZh9ZyryYuq\nrfcAhPW+2RNR95as7sP6r6Nn1xthwHdjDI0+mHzhREY9s1FMCVuSxML93ouIW2LX\nGPr+NepR/M9G/QObv+GLlubWOiLjqi4JwAPKNDkErh9KUsx23AvVkmXnrv88GOaf\nzQjxFdUqydMllFhq4E8aMQ8l4MpD+AxcPHaOsQf6NZlV0/5pVNHbDs0x8s2/sSFC\nAkGa8QTpQlKwsYhnKAhrAHVDzhlSQ4lh1rB8jhbIbenIeOmjCEMCu6yNl31xPHWA\nnGoBBx6UHHBTyU3pHOwJwRBTEi5b9zbrlRdv8suakXv7xsEQmhGF9wcvgI6ghTuw\not7ZrnVmp2/09H05ns7ve62l9zQf4QIDAQABo2EwXzAdBgNVHREEFjAUghJxdWFu\ndHVtLWVudHJvcHkuc2cwHQYDVR0OBBYEFD9hnvqgsNEOBIQ46MnPSw5ZbL/sMB8G\nA1UdIwQYMBaAFDwHw5BrWUIqtYlrsI59lEfOi/xsMAoGCCqGSM49BAMCA0cAMEQC\nIAnKIHyMqhFVDha6WmA1apRnEBKH1sS6BK30cyuujqMDAiAbLljoYZiF1KFSWdDn\nAZxYiJKtzT0V7scuxwU7fxdy0w==\n-----END CERTIFICATE-----\n",
+ "day": "2026-12-27",
+ "day_hops": 0,
+ "fetched_utc": "2026-12-27T22:16:46.568Z",
+ "pair_check": {
+  "adjacent": true,
+  "precommitment_valid": true,
+  "previous_link_valid": true
+ },
+ "previous": {
+  "certificateId": "a0b3337b34f96a658652076335146d7f265c88d71415898b4f268fdd7fabd6768a270b35f910a75ccbd562040b2c0cd773e6893eca3ea93e604de6d3fd161a1e",
+  "chainIndex": 1,
+  "cipherSuite": 0,
+  "external": {
+   "sourceId": "5b0c5796a905dfba92df9f8da017fdf505c675dee151ce8cb6357f4083eece2ab908322747cbfbfe7123014569a4124a89656fde15fa0f661c58f8bcebc9c2ec",
+   "statusCode": 3,
+   "value": "bededd02105bcf74308f65b856997336ab20b9a52b9b38b18a47d548522735ce5e9bdf403695e91eca601b200c6126a7c9a1a36986c7d447a22a2bff7a1a54cd"
+  },
+  "listValues": [
+   {
+    "type": "previous",
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/739325",
+    "value": "d6c35ece3e1b505dbf3cc845de0793e010a58d24ecf2b84895160ae058aa3d520cee971e9fd09aa521e78b833093c03cbe3631573ab9b144f2048b5fdb96f044"
+   },
+   {
+    "type": "hour",
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/739267",
+    "value": "0e44c6f9f31cef4d4654decfa5957e6150d95bbf53641c202487e1f707b1e005f72373791a2ce0004d27df491b597fd9eff546bb4bedfccc6b06c9f6aba397e9"
+   },
+   {
+    "type": "day",
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/737887",
+    "value": "a732d11f94d31e1a4f17275cb7ebfbbd9988cbf7edee9a8a678b00c01686bbf826fb22f6c1a2685d3679998ec1a2485c1871ca4877a5724f08ba356188403222"
+   },
+   {
+    "type": "month",
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/700533",
+    "value": "b6bb885eefd03ea040398bdf0b40a456bfbb0cb08468a0d1e4c330d5fcd5689e33c35a59dcd692bf0856e6d6063fef2fb53388c976c09c6032a8e7b5455f041d"
+   },
+   {
+    "type": "year",
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/219601",
+    "value": "7e091d9efd5fe0c75b3366de841d012fb228d453f1d17ba96ed3c102926a13ab31d0a6cc0a3914d3ea398c0b308752200424f3311ef0d90c5beda7024997ec08"
+   }
+  ],
+  "localRandomValue": "a1a5ea76204bca6067cb2c232dc97294c95d5335923a358f3e30a4111e760801825d097a1dda6400f1d4bf6dfe408ac1c4c9256e29d808e4824419a63e8c6577",
+  "outputValue": "9c6aa028b1e05df8ed1d0a1b2705e90d377a8dd6ae52dd93bba0578da2b2edf61fa912f21c06e0a083fd705f8942c785eeef4dd944506838cf6aa9ad8fde246e",
+  "period": 60000,
+  "precommitmentValue": "79f8296d5e94731135e7d1316e857451e803fbc1f5ff5a1fc0b8aa93be8d6153bc9c62f365fbdef918bac5c858bff3b92cf806c2eb9df8b549623ecf703561d9",
+  "pulseIndex": 739326,
+  "signatureValue": "accccca895cf4532f6fe6600a7d67e8f483465cdeb16c73a6d62c49d0da23d69cb788877571803fac32b98a190216e74ca68790d9ca8e20c664657c52d1d03f00c028fe7e667cba522193d93cb5455bab598b52c15d517f5b0aa002c05992872af0ff4ecb86cff28c694a73089e06abddf220d61062f4e9b92a037d167884553faad5613785c99b3e85b9fe09c401ff1eedd58ee01688f294950e19efca59fe211d84fa6e6afe9e00b52f30c8a0b3a399f249d7f3c122ff143dc8fcda9961905b6a2efb1a1308f17eac8d832801bf42206eef6319b9355aa43eea7d0fee2d543449c2d3d83603b03c5fe29e94859ccae0fcac60e48b7cb3947b690c16c1aa6fc9b8c60b7ff27a93677629a495f64a1f37dedf376ab2f3ba96f85923cd9b2a0bcfd49a1d6905af151771d1657623da945a13ff7e40c97c66cb10be84e0c93422bb8b9d5789454d4317862a9153e31c4b55983872bff92d6a1802a37bd69cb474445ed93c04845587f78ea4c7c16fa9ba742256690c3fe6bc3376d24c1852ee44e8ac845af7114762cd0e38c4bc0577ade17d5a120ffbc31efeeab786d3341362bce5eec2f6cbb0acc549e9a1487629ca7e11cac7e478d896a75409b74df00224292dc49850a60ea63fcf548525b1808eaaedcbb2366c9c5811d1a9cd209e4ab1d1b415261bfd49acbe27df6a144220a44ada2b939d2f0a76a9cba022102c97ba5",
+  "statusCode": 0,
+  "timeStamp": "2026-12-27T15:59:00.000Z",
+  "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/739326",
+  "version": "2.0"
+ },
+ "previous_certificate_pem": "-----BEGIN CERTIFICATE-----\nMIID/zCCA6agAwIBAgIUJLSaOYDRf4VsM64sZsnwG/o13eowCgYIKoZIzj0EAwIw\najELMAkGA1UEBhMCU0cxEjAQBgNVBAgMCVNpbmdhcG9yZTESMBAGA1UEBwwJU2lu\nZ2Fwb3JlMSYwJAYDVQQKDB1OYXRpb25hbCBRdWFudHVtLVNhZmUgTmV0d29yazEL\nMAkGA1UECwwCQ0EwHhcNMjUwOTAzMDgwNTIzWhcNMzAwOTAyMDgwNTIzWjBoMQsw\nCQYDVQQGEwJTRzESMBAGA1UECAwJU2luZ2Fwb3JlMRIwEAYDVQQHDAlTaW5nYXBv\ncmUxDTALBgNVBAoMBE5RU04xIjAgBgNVBAMMGVF1YW50dW0gUmFuZG9tbmVzcyBC\nZWFjb24wggIiMA0GCSqGSIb3DQEBAQUAA4ICDwAwggIKAoICAQDAx5MPgv11xHxr\nnMPBCIABSifjf+B1fAwtuH2P6Ox9mAFIOPEkYkM2u9vqWWfH4cJzfKjY0DaeIDNd\nlUGTnWaECWt0QTb2SccUOFiS6D3tvIka9lZU5vCiLXFuk2NMty4NufauOSsHAzZv\nJpzz9LOE1rlOYQnhmtTmhw+wNFIi6xvsSS49wh4XL6vIAhw5VimiGQyyKUUzNyuc\nA9nv9SKDiPfowZD8FG2Zwv/vZUvtPTk/XHm+m4GUo2ASOncD/vjMW7D9zmbPm98O\nJnk8hqacQaHku0PAZjKGitqsSk0pl93nS+/J2NFz9lbMpDfoByC3/rZh9ZyryYuq\nrfcAhPW+2RNR95as7sP6r6Nn1xthwHdjDI0+mHzhREY9s1FMCVuSxML93ouIW2LX\nGPr+NepR/M9G/QObv+GLlubWOiLjqi4JwAPKNDkErh9KUsx23AvVkmXnrv88GOaf\nzQjxFdUqydMllFhq4E8aMQ8l4MpD+AxcPHaOsQf6NZlV0/5pVNHbDs0x8s2/sSFC\nAkGa8QTpQlKwsYhnKAhrAHVDzhlSQ4lh1rB8jhbIbenIeOmjCEMCu6yNl31xPHWA\nnGoBBx6UHHBTyU3pHOwJwRBTEi5b9zbrlRdv8suakXv7xsEQmhGF9wcvgI6ghTuw\not7ZrnVmp2/09H05ns7ve62l9zQf4QIDAQABo2EwXzAdBgNVHREEFjAUghJxdWFu\ndHVtLWVudHJvcHkuc2cwHQYDVR0OBBYEFD9hnvqgsNEOBIQ46MnPSw5ZbL/sMB8G\nA1UdIwQYMBaAFDwHw5BrWUIqtYlrsI59lEfOi/xsMAoGCCqGSM49BAMCA0cAMEQC\nIAnKIHyMqhFVDha6WmA1apRnEBKH1sS6BK30cyuujqMDAiAbLljoYZiF1KFSWdDn\nAZxYiJKtzT0V7scuxwU7fxdy0w==\n-----END CERTIFICATE-----\n",
+ "pulse": {
+  "certificateId": "a0b3337b34f96a658652076335146d7f265c88d71415898b4f268fdd7fabd6768a270b35f910a75ccbd562040b2c0cd773e6893eca3ea93e604de6d3fd161a1e",
+  "chainIndex": 1,
+  "cipherSuite": 0,
+  "external": {
+   "sourceId": "5b0c5796a905dfba92df9f8da017fdf505c675dee151ce8cb6357f4083eece2ab908322747cbfbfe7123014569a4124a89656fde15fa0f661c58f8bcebc9c2ec",
+   "statusCode": 3,
+   "value": "ed8cf2e2dad1266aaae0e253d34c6a15bf80d3c79b20823e6f4fd2b8ca79363239f57c35bc64dca046f8979cf6e9b6e924f1cbbbc22f175e6fdcbcadad1cbb31"
+  },
+  "listValues": [
+   {
+    "type": "previous",
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/739326",
+    "value": "9c6aa028b1e05df8ed1d0a1b2705e90d377a8dd6ae52dd93bba0578da2b2edf61fa912f21c06e0a083fd705f8942c785eeef4dd944506838cf6aa9ad8fde246e"
+   },
+   {
+    "type": "hour",
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/739267",
+    "value": "0e44c6f9f31cef4d4654decfa5957e6150d95bbf53641c202487e1f707b1e005f72373791a2ce0004d27df491b597fd9eff546bb4bedfccc6b06c9f6aba397e9"
+   },
+   {
+    "type": "day",
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/737887",
+    "value": "a732d11f94d31e1a4f17275cb7ebfbbd9988cbf7edee9a8a678b00c01686bbf826fb22f6c1a2685d3679998ec1a2485c1871ca4877a5724f08ba356188403222"
+   },
+   {
+    "type": "month",
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/700533",
+    "value": "b6bb885eefd03ea040398bdf0b40a456bfbb0cb08468a0d1e4c330d5fcd5689e33c35a59dcd692bf0856e6d6063fef2fb53388c976c09c6032a8e7b5455f041d"
+   },
+   {
+    "type": "year",
+    "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/219601",
+    "value": "7e091d9efd5fe0c75b3366de841d012fb228d453f1d17ba96ed3c102926a13ab31d0a6cc0a3914d3ea398c0b308752200424f3311ef0d90c5beda7024997ec08"
+   }
+  ],
+  "localRandomValue": "6bc2c347663c5cd8eaaa2167409f439833a371620ebdc06b5ff774fd6256fa7ee8950e4eda1f46ddeb2fafe688b3bf16bbcc252bc176370387ed2849e3866840",
+  "outputValue": "957866cbf2337c57f06f939f9f7cb4a973578b9af71c44a4ebb80655a41ce9410f25a5b93915e02ecd94f328ac5ba1a09984659c83bfd0d9a7790c10bc5ff8ca",
+  "period": 60000,
+  "precommitmentValue": "57d8dbd42c5dd13549f40bbfcdbb955156ab2f8576ea3d461d9374a1cccd355ff5b39c5a56febf62f86bafdd1abe9fa4549cae41903cc269e562c6fcc9445d59",
+  "pulseIndex": 739327,
+  "signatureValue": "4f646eed4c8df9ab208ad59cb45a1879f90883c2fae29108d7b1e30a4d873d1acd39595d0197bd6834cfe2b83ff2a5c5bb17400cad82f06c580356c0225cab53b80b5184ae68f267efce495a14f9769a999ef7e82b0b318af590443d0c1f6d3077ee46b47298be00a27d953f2a5d1d1979e55e52fed89cb7ef96383a168ecd66143f0738bad4ee25cb0014bb7dfa0d03a58fdf0db6dfa3c623a9c429bc6d858c4e1da05239bb7fb1f3702cafec23671af3fbe7ab918b74a9861207f2d67100df15fad7f8dd79f79dadba5d6199d8b8408ba5d11a6b6f868a13221613cc6fbec1a1c85e595125a9cfd1d8529124959c9830b777e996380f8dd8388e2f0d53cbe154a64f82a6b4375ec423a8d76af4af9357821225f2d2c6e5f0fe6c919498132cc8bc3516526314d1b08618a02324cda69559a764d0d9382a21fc893f0d2825c71f9b9cce055ddf6402b554e782b6071048a929eb71f6d2296ae3a3e92a53cb3ec6c61f49d5e87b5f788de3995d4ac5616fbb072803a6cf02cd025269dbeb9da983cc0c9406fada36b23f84d4cbe801f7754d9d00c5543886daa1a9cb21a436ef9bf69613aaca5511a9f1106cdc4535051caea1290fc1a40e4fbee8a12d5a487d0eaf2ed4e04b8f15f5cfe074ee86100ba4057027319d2516ea5307ecd70024117c982b8cedb1102e9eab66fb36e609b45a1c8ded55783a254d44d7f797fb4d3f",
+  "statusCode": 0,
+  "timeStamp": "2026-12-27T16:00:00.000Z",
+  "uri": "https://quantum-entropy.sg/beacon/2.0/chain/1/pulse/739327",
+  "version": "2.0"
+ },
+ "schema": "asi-receiver.v6/archive",
+ "source": "nqsn",
+ "status": "VERIFIED",
+ "verification": {
+  "certificate_explicitly_trusted": true,
+  "certificate_pem_hash_valid": true,
+  "certificate_sha512": "a0b3337b34f96a658652076335146d7f265c88d71415898b4f268fdd7fabd6768a270b35f910a75ccbd562040b2c0cd773e6893eca3ea93e604de6d3fd161a1e",
+  "certificate_time_valid": true,
+  "output_hash_valid": true,
+  "signature_math_valid": true,
+  "verified": true
+ }
+}
