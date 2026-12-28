@@ -1,0 +1,23 @@
+{
+ "fetched_utc": "2026-12-28T22:28:08.006Z",
+ "pulse": {
+  "randomness": "dbf14d180ce2478ae25320c1d28e0bbdd32995f3efc4dcf6ba2a783a8e94c0b0",
+  "round": 35226152,
+  "signature": "8413d3a98e3977dff05b942116d0c61312d75dde4c701f18b0890c0d82f8ceb063d8b53bb79e0a6057a2d3964504daa3"
+ },
+ "round": 35226152,
+ "schema": "asi-receiver.v6/archive",
+ "source": "drand",
+ "status": "VERIFIED",
+ "verification": {
+  "bls_signature_valid": true,
+  "expected_round_ok": true,
+  "expected_time": "2026-12-28T18:17:00Z",
+  "randomness_hex": "dbf14d180ce2478ae25320c1d28e0bbdd32995f3efc4dcf6ba2a783a8e94c0b0",
+  "randomness_matches_signature": true,
+  "round": 35226152,
+  "signature_hex": "8413d3a98e3977dff05b942116d0c61312d75dde4c701f18b0890c0d82f8ceb063d8b53bb79e0a6057a2d3964504daa3",
+  "timestamp_ok": true,
+  "verified": true
+ }
+}
